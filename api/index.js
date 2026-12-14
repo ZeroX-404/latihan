@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 9552)
+Total output lines: 351
+
 const { DatabaseSync } = require('node:sqlite');
 const path = require('node:path').posix;
 
@@ -8,6 +11,10 @@ const F = key => {
   }
   return value;
 };
+
+// One real SQLite database per challenge and warm serverless instance.
+// Vercel can replace or scale instances, so each new instance is seeded again.
+const sqlDatabases = new Map();
 
 const esc = value => String(value).replace(/[&<>"']/g, char => '&#' + char.charCodeAt(0) + ';');
 const rowsText = rows => rows.length
@@ -21,16 +28,19 @@ const field = (name, label, placeholder, value) =>
 
 function sqlQuery(envKey, setup, makeQuery, params) {
   const flag = F(envKey);
-  const db = new DatabaseSync(':memory:');
+  let db = sqlDatabases.get(envKey);
   try {
-    setup(db, flag);
+    if (!db) {
+      db = new DatabaseSync(':memory:');
+      setup(db, flag);
+      sqlDatabases.set(envKey, db);
+    }
     const rows = db.prepare(makeQuery(params)).all();
     const output = rowsText(rows);
     return result(output, output.includes(flag), output.includes(flag) ? 'Flag ditemukan di hasil query.' : '');
   } catch (error) {
+    if (db && !sqlDatabases.has(envKey)) db.close();
     return result('Database: ' + error.message, false);
-  } finally {
-    db.close();
   }
 }
 
@@ -219,9 +229,7 @@ const style = '<style>' +
 ':root{color-scheme:dark;--bg:#080d18;--panel:#111a2b;--panel2:#151f33;--line:#24324a;--muted:#91a1ba;--text:#edf4ff;--cyan:#5ee7f5;--violet:#9b8cff;--lime:#b8f36b;--orange:#ffbb6b}' +
 '*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 0%,rgba(68,103,255,.16),transparent 38%),radial-gradient(ellipse at 88% 8%,rgba(22,210,210,.1),transparent 28%),var(--bg);color:var(--text);font:15px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
 'body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.18;background-image:linear-gradient(rgba(129,157,201,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(129,157,201,.12) 1px,transparent 1px);background-size:42px 42px;mask-image:linear-gradient(to bottom,black,transparent 86%)}' +
-'a{color:inherit;text-decoration:none}.wrap{position:relative;max-width:1180px;margin:auto;padding:0 26px}.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(157,183,224,.13)}.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.04em}.brand-icon{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,#5ee7f5,#8c73ff);color:#07101c;font-weight:950;box-shadow:0 0 28px rgba(94,231,245,.23)}.brand small{display:block;font-size:10px;color:var(--muted);letter-spacing:.18em;font-weight:700}.nav-right{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:12px}.live-dot{width:7px;height:7px;border-radius:99px;background:var(--lime);box-shadow:0 0 12px var(--lime);display:inline-block;margin-right:7px}.pill{border:1px solid var(--line);border-radius:99px;padding:6px 11px;background:rgba(255,255,255,.025)}' +
-'.hero{display:grid;grid-template-columns:1.25fr .75fr;gap:38px;align-items:center;padding:62px 0 34px}.eyebrow{color:var(--cyan);font-size:11px;font-weight:850;letter-spacing:.2em;text-transform:uppercase}.hero h1{font-size:clamp(38px,6vw,68px);line-height:1.02;letter-spacing:-.055em;margin:16px 0 18px;max-width:740px}.hero h1 span{background:linear-gradient(100deg,#66e4ee,#a591ff 72%);color:transparent;background-clip:text}.hero-copy{color:#aebbd0;max-width:600px;font-size:16px}.hero-actions{display:flex;gap:12px;align-items:center;margin-top:26px;flex-wrap:wrap}.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:11px;padding:11px 16px;font-weight:800;font-size:13px;border:1px solid var(--line);background:var(--panel2);transition:.18s}.btn:hover{transform:translateY(-2px);border-color:#5b7399}.btn-primary{background:linear-gradient(105deg,#5bdbe9,#8c7df5);color:#08111c;border:0;box-shadow:0 8px 30px rgba(76,198,231,.19)}.terminal{border:1px solid #263750;border-radius:18px;background:linear-gradient(150deg,rgba(24,38,60,.96),rgba(11,17,30,.97));padding:18px;box-shadow:0 24px 70px rgba(0,0,0,.3);transform:rotate(1deg)}.terminal-head{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:11px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}.traffic{display:flex;gap:5px}.traffic i{width:7px;height:7px;border-radius:50%;background:#61728b}.terminal-line{font:12px/2.1 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cad6e8}.terminal-line b{color:var(--cyan);font-weight:700}.terminal-line .green{color:var(--lime)}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0 52px}.metric{padding:15px 18px;border:1px solid var(--line);border-radius:14px;background:rgba(14,22,37,.78)}.metric strong{display:block;font-size:22px;letter-spacing:-.03em}.metric span{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.12em}' +
-'.section-head{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:0 0 18px}.section-head h2{font-size:24px;line-height:1.2;margin:7px 0 0;letter-spacing:-.03em}.section-head p{margin:0;color:var(--muted);font-size:12px}.level-section{margin:0 0 44px}.level-top{display:flex;align-items:center;gap:12px;margin-bottom:14px}.level-number{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:rgba(94,231,245,.11);border:1px solid rgba(94,231,245,.24);color:var(--cyan);font-size:18px;font-weight:900}.level-meta h3{margin:0;font-size:18px}.level-meta p{margin:1px 0 0;color:var(--muted);font-size:12px}.level-points{margin-left:auto;color:#d8e5f7;font-size:11px;border:1px solid var(--line);padding:6px 10px;border-radius:99px}.challenge-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}.challenge-card{position:relative;min-height:188px;padding:17px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,rgba(20,31,50,.96),rgba(13,20,34,.94));transition:.2s;overflow:hidden}.challenge-card:before{content:"";position:absolute;top:0;left:0;width:100%;height:2px;background:linear-gradient(90deg,var(--cyan),transparent 80%);opacity:.65}.challenge-card:hover{transform:translateY(-3px);border-color:#4b6687;box-shadow:0 15px 36px rgba(0,0,0,.18)}.challenge-card.is-done{border-color:rgba(184,243,107,.55)}.challenge-card.is-done:before{background:var(--lime);opacity:1}.card-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:17px}.category-tag{font-size:9px;letter-spacing:.11em;text-transform:uppercase;color:#aab8cf;border:1px solid #2b3a54;border-radius:99px;padding:4px 7px}.card-state{font-size:9px;color:var(--cyan);font-weight:900;letter-spacing:.08em}.challenge-card h4{margin:0 0 6px;font-size:16px;line-height:1.3}.challenge-card p{margin:0;color:var(--muted);font-size:11px;line-height:1.5}.card-bottom{display:flex;justify-content:space-between;align-items:center;margin-top:18px;color:#91a1ba;font-size:10px}.arrow{color:var(--cyan);font-size:15px}.footer{margin-top:50px;padding:22px 0 34px;border-top:1px solid rgba(157,183,224,.13);display:flex;justify-content:space-between;color:#73839c;font-size:11px}' +
+'a{color:inherit;text-decoration:none}.wrap{position:relative;max-width:1180px;margin:auto;padding:0 26px}.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(157,183,224,.13)}.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.04em}.brand-icon{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,#5ee7f5,#8c73ff);color:#07101c;font-weight:950;box-shadow:0 0 28px rgba(94,231,245,.23)}.brand small{display:block;font-size:10px;color:var(--muted);letter-spacing:.18em;font-weight:700}.nav-right{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:12px}.live-dot{width:7px;height:7px;border-radius:99px;background:var(--lime);box-shadow:0 0 12px var(--lime);display:inline-block;margin-right:7px}.pill{border:1px solid var(--line);border-radius:99px;padding:6px 11px;background:rgba(2…552 tokens truncated…-head p{margin:0;color:var(--muted);font-size:12px}.level-section{margin:0 0 44px}.level-top{display:flex;align-items:center;gap:12px;margin-bottom:14px}.level-number{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:rgba(94,231,245,.11);border:1px solid rgba(94,231,245,.24);color:var(--cyan);font-size:18px;font-weight:900}.level-meta h3{margin:0;font-size:18px}.level-meta p{margin:1px 0 0;color:var(--muted);font-size:12px}.level-points{margin-left:auto;color:#d8e5f7;font-size:11px;border:1px solid var(--line);padding:6px 10px;border-radius:99px}.challenge-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}.challenge-card{position:relative;min-height:188px;padding:17px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,rgba(20,31,50,.96),rgba(13,20,34,.94));transition:.2s;overflow:hidden}.challenge-card:before{content:"";position:absolute;top:0;left:0;width:100%;height:2px;background:linear-gradient(90deg,var(--cyan),transparent 80%);opacity:.65}.challenge-card:hover{transform:translateY(-3px);border-color:#4b6687;box-shadow:0 15px 36px rgba(0,0,0,.18)}.challenge-card.is-done{border-color:rgba(184,243,107,.55)}.challenge-card.is-done:before{background:var(--lime);opacity:1}.card-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:17px}.category-tag{font-size:9px;letter-spacing:.11em;text-transform:uppercase;color:#aab8cf;border:1px solid #2b3a54;border-radius:99px;padding:4px 7px}.card-state{font-size:9px;color:var(--cyan);font-weight:900;letter-spacing:.08em}.challenge-card h4{margin:0 0 6px;font-size:16px;line-height:1.3}.challenge-card p{margin:0;color:var(--muted);font-size:11px;line-height:1.5}.card-bottom{display:flex;justify-content:space-between;align-items:center;margin-top:18px;color:#91a1ba;font-size:10px}.arrow{color:var(--cyan);font-size:15px}.footer{margin-top:50px;padding:22px 0 34px;border-top:1px solid rgba(157,183,224,.13);display:flex;justify-content:space-between;color:#73839c;font-size:11px}' +
 '.crumb{padding:24px 0 10px;color:var(--muted);font-size:12px}.crumb a{color:var(--cyan)}.game-title{padding:17px 0 24px}.game-title h1{font-size:clamp(32px,5vw,48px);letter-spacing:-.045em;line-height:1.08;margin:8px 0}.game-title p{margin:0;color:#acbad0;max-width:760px}.game-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}.panel{border:1px solid var(--line);border-radius:17px;background:linear-gradient(150deg,rgba(18,28,46,.96),rgba(12,19,32,.97));padding:22px}.panel h2{margin:0 0 8px;font-size:18px}.panel-copy{color:var(--muted);margin:0 0 18px;font-size:13px}.objective{border:1px solid rgba(94,231,245,.23);background:rgba(94,231,245,.055);border-radius:12px;padding:13px 15px;margin:17px 0}.objective strong{display:block;color:var(--cyan);font-size:10px;letter-spacing:.13em;text-transform:uppercase}.objective span{display:block;margin-top:4px;font-size:13px}.fields{display:grid;gap:12px;margin-top:18px}.field span{display:block;color:#b9c8dd;font-size:11px;font-weight:750;margin-bottom:6px}.field input{width:100%;background:#090f1b;color:var(--text);border:1px solid #2b3a53;border-radius:10px;padding:12px 13px;outline:none;font:13px ui-monospace,SFMono-Regular,Consolas,monospace}.field input:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(94,231,245,.1)}.submit-row{display:flex;gap:10px;align-items:center;margin-top:14px}.submit-row small{color:var(--muted);font-size:10px}.result-box{margin-top:20px;border:1px solid var(--line);border-radius:12px;overflow:hidden}.result-head{padding:9px 13px;background:rgba(255,255,255,.03);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;color:#aebbd0;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}.result-head.success{color:var(--lime)}.result-body{padding:14px;background:#070c15;min-height:68px}.result-body pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#dbe8fa;font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace}.result-note{margin-top:11px;color:var(--lime);font-size:12px;font-weight:750}.hint{margin-top:15px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:#a8b7cc;font-size:12px}.hint summary{cursor:pointer;color:#e4edf9;font-weight:800}.hint p{margin:9px 0 0}.side-stack{display:grid;gap:13px}.side-card{border:1px solid var(--line);border-radius:15px;background:rgba(16,25,41,.85);padding:17px}.side-card h3{margin:0 0 12px;font-size:13px}.side-row{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px;padding:8px 0;border-bottom:1px solid rgba(145,161,186,.12)}.side-row:last-child{border:0}.side-row b{color:#e2ebf7;text-align:right}.level-badge{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:99px;border:1px solid rgba(155,140,255,.3);color:#c4bbff;background:rgba(155,140,255,.08);font-size:10px;font-weight:850;letter-spacing:.1em;text-transform:uppercase}.back-link{display:inline-flex;margin-top:5px;color:var(--cyan);font-size:12px;font-weight:800}.empty-output{color:#70819b;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}.not-found{text-align:center;padding:80px 0}.not-found h1{font-size:42px}.not-found p{color:var(--muted)}' +
 '@media(max-width:950px){.challenge-grid{grid-template-columns:repeat(2,1fr)}.hero{gap:24px}.game-layout{grid-template-columns:minmax(0,1fr) 250px}}@media(max-width:700px){.wrap{padding:0 17px}.nav{height:66px}.nav-right .pill{display:none}.hero{grid-template-columns:1fr;padding:42px 0 24px}.terminal{transform:none}.metrics{margin-bottom:40px}.game-layout{grid-template-columns:1fr}.side-stack{grid-template-columns:repeat(2,1fr)}.section-head{align-items:start;flex-direction:column}}@media(max-width:480px){.challenge-grid{grid-template-columns:1fr}.side-stack{grid-template-columns:1fr}.hero h1{font-size:41px}.metrics{gap:7px}.metric{padding:12px}.metric strong{font-size:18px}.level-points{font-size:9px}.submit-row{align-items:stretch;flex-direction:column}.submit-row .btn{width:100%}.footer{gap:10px;flex-direction:column}}' +
 '</style>';
@@ -260,25 +268,18 @@ function home() {
 }
 
 function challengePage(challenge, params) {
-  const submitted = challenge.fields.some(item => params.has(item.name));
-  let output = null;
-  if (submitted) output = challenge.run(params);
   const fieldHtml = challenge.fields.map(item => field(item.name, item.label, item.placeholder, params.has(item.name) ? params.get(item.name) : challenge.defaults[item.name])).join('');
-  const resultHtml = output
-    ? '<div class="result-box"><div class="result-head ' + (output.solved ? 'success' : '') + '"><span>' + (output.solved ? '✓ HASIL DITEMUKAN' : 'OUTPUT SERVER') + '</span><span>HTTP RESPONSE</span></div><div class="result-body"><pre>' + esc(output.output.slice(0, 8000)) + '</pre>' + (output.note ? '<div class="result-note">' + esc(output.note) + '</div>' : '') + '</div></div>'
-    : '<div class="result-box"><div class="result-head"><span>OUTPUT SERVER</span><span>MENUNGGU INPUT</span></div><div class="result-body"><div class="empty-output">Kirim payload untuk melihat respons aplikasi…</div></div></div>';
-  const solvedScript = output && output.solved
-    ? '<script>(function(){try{var id=' + JSON.stringify(challenge.slug) + ';var done=JSON.parse(localStorage.getItem("lks-web-solved")||"[]");if(done.indexOf(id)===-1)done.push(id);localStorage.setItem("lks-web-solved",JSON.stringify(done));}catch(e){}})();</script>'
-    : '';
+  const resultHtml = '<div class="result-box"><div id="result-head" class="result-head"><span id="result-label">OUTPUT SERVER</span><span>JSON RESPONSE</span></div><div class="result-body"><pre id="result-content" class="empty-output">Kirim payload untuk melihat respons API…</pre></div></div>';
+  const labScript = '<script>(function(){var form=document.getElementById("lab-form");var button=form.querySelector("button[type=submit]");var output=document.getElementById("result-content");var head=document.getElementById("result-head");var label=document.getElementById("result-label");var status=document.getElementById("challenge-status");form.addEventListener("submit",async function(event){event.preventDefault();var original=button.innerHTML;button.disabled=true;button.textContent="Mengirim…";try{var target=new URL(form.action,window.location.href);target.search=new URLSearchParams(new FormData(form)).toString();var response=await fetch(target,{method:"GET",headers:{Accept:"application/json"}});var data=await response.json();output.classList.remove("empty-output");output.textContent=JSON.stringify(data,null,2);var solved=!!data.solved;head.classList.toggle("success",solved);label.textContent=solved?"✓ FLAG DITEMUKAN":"OUTPUT SERVER";if(status)status.textContent=solved?"Flag ditemukan":"Belum selesai";if(solved){try{var id=' + JSON.stringify(challenge.slug) + ';var done=JSON.parse(localStorage.getItem("lks-web-solved")||"[]");if(done.indexOf(id)===-1)done.push(id);localStorage.setItem("lks-web-solved",JSON.stringify(done));}catch(ignore){}}}catch(error){output.classList.remove("empty-output");output.textContent=JSON.stringify({error:"Tidak dapat membaca respons API."},null,2);label.textContent="REQUEST GAGAL";head.classList.remove("success");}finally{button.disabled=false;button.innerHTML=original;}});})();</script>';
   const content = '<main><div class="crumb"><a href="/">← Semua tantangan</a>　/　Level ' + challenge.level + '　/　' + esc(challenge.category) + '</div>' +
     '<section class="game-title"><span class="level-badge">LEVEL ' + challenge.level + ' · ' + levelTitles[challenge.level] + '</span><h1>' + esc(challenge.title) + '</h1><p>' + esc(challenge.description) + '</p></section>' +
     '<div class="game-layout"><section class="panel"><h2>Briefing misi</h2><p class="panel-copy">Baca situasi, uji asumsi, lalu simpan langkah yang bisa diulang di writeup.</p><div class="objective"><strong>Target</strong><span>' + esc(challenge.objective) + '</span></div>' +
-    '<form method="GET" action="/' + esc(challenge.slug) + '"><div class="fields">' + fieldHtml + '</div><div class="submit-row"><button class="btn btn-primary" type="submit">Kirim payload <span>↗</span></button><small>Request GET; parameter terlihat di URL.</small></div></form>' +
+    '<form id="lab-form" method="GET" action="/lab-api/' + esc(challenge.slug) + '"><div class="fields">' + fieldHtml + '</div><div class="submit-row"><button class="btn btn-primary" type="submit">Kirim payload <span>↗</span></button><small>GET API · respons JSON di Proxy → HTTP history.</small></div></form>' +
     resultHtml + '<details class="hint"><summary>Buka hint</summary><p>' + esc(challenge.hint) + '</p></details></section>' +
-    '<aside class="side-stack"><section class="side-card"><h3>Intel tantangan</h3><div class="side-row"><span>Kategori</span><b>' + esc(challenge.category) + '</b></div><div class="side-row"><span>Level</span><b>' + challenge.level + ' / 3</b></div><div class="side-row"><span>Nilai</span><b>' + challenge.points + ' poin</b></div><div class="side-row"><span>Status</span><b>' + (output && output.solved ? 'Flag ditemukan' : 'Belum selesai') + '</b></div></section>' +
+    '<aside class="side-stack"><section class="side-card"><h3>Intel tantangan</h3><div class="side-row"><span>Kategori</span><b>' + esc(challenge.category) + '</b></div><div class="side-row"><span>Level</span><b>' + challenge.level + ' / 3</b></div><div class="side-row"><span>Nilai</span><b>' + challenge.points + ' poin</b></div><div class="side-row"><span>Status</span><b id="challenge-status">Belum selesai</b></div></section>' +
     '<section class="side-card"><h3>Aturan lab</h3><div class="side-row"><span>Scope</span><b>Simulator lokal</b></div><div class="side-row"><span>Flag</span><b>LKSJATIM{…}</b></div><div class="side-row"><span>Writeup</span><b>Catat tiap langkah</b></div></section>' +
     '<section class="side-card"><h3>Jalur level</h3><div class="side-row"><span>Level 1</span><a href="/level-1"><b>Dasar →</b></a></div><div class="side-row"><span>Level 2</span><a href="/level-2"><b>Menengah →</b></a></div><div class="side-row"><span>Level 3</span><a href="/level-3"><b>Expert →</b></a></div></section></aside></div></main>';
-  return shell(content + solvedScript, challenge.title + ' — Cyber Lab');
+  return shell(content + labScript, challenge.title + ' — Cyber Lab');
 }
 
 function levelPage(level) {
@@ -295,16 +296,41 @@ function notFound() {
 module.exports = (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   let page = (url.searchParams.get('p') ?? url.pathname.slice(1)).replace(/\/$/, '');
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('referrer-policy', 'no-referrer');
   if (page.toLowerCase() === 'writeup_panitia.md') {
     res.statusCode = 404;
     res.setHeader('content-type', 'text/plain; charset=utf-8');
     res.setHeader('x-robots-tag', 'noindex, nofollow');
     return res.end('Not Found');
   }
+  const apiMatch = page.match(/^lab-api\/([a-z0-9-]+)$/i);
+  if (apiMatch) {
+    const challenge = challenges.find(item => item.slug === apiMatch[1].toLowerCase());
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    if (req.method !== 'GET') {
+      res.statusCode = 405;
+      return res.end(JSON.stringify({ error: 'Gunakan method GET.' }));
+    }
+    if (!challenge) {
+      res.statusCode = 404;
+      return res.end(JSON.stringify({ error: 'Challenge tidak ditemukan.' }));
+    }
+    if (!challenge.fields.every(item => url.searchParams.has(item.name))) {
+      res.statusCode = 400;
+      return res.end(JSON.stringify({ error: 'Parameter wajib belum lengkap.', required: challenge.fields.map(item => item.name) }));
+    }
+    try {
+      const output = challenge.run(url.searchParams);
+      return res.end(JSON.stringify({ challenge: challenge.slug, category: challenge.category, level: challenge.level, ...output }));
+    } catch (error) {
+      res.statusCode = 500;
+      return res.end(JSON.stringify({ error: 'Lab belum dikonfigurasi dengan lengkap.' }));
+    }
+  }
   page = aliases[page] || page;
   res.setHeader('content-type', 'text/html; charset=utf-8');
-  res.setHeader('x-content-type-options', 'nosniff');
-  res.setHeader('referrer-policy', 'no-referrer');
   if (page === '' || page === 'index') return res.end(home());
   const levelMatch = page.match(/^level-([123])$/);
   if (levelMatch) return res.end(levelPage(Number(levelMatch[1])));
@@ -322,4 +348,5 @@ module.exports = (req, res) => {
   }
   return res.end(challengePage(challenge, url.searchParams));
 };
+
 
