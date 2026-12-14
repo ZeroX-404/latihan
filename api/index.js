@@ -266,26 +266,26 @@ function idor1(params) {
 
 function idor2(params) {
   const invoices = {
-    2101: ['Milikmu', 'Tagihan kegiatan kelas: lunas.'],
-    2102: ['Arsip panitia', F('FLAG_IDOR_L2')],
-    2103: ['Budi', 'Tagihan kegiatan kelas: belum lunas.']
+    'INV-2026-0412': ['Milikmu', 'Tagihan kegiatan kelas: lunas. Batch pembayaran: PENSI-17.'],
+    'INV-ARCH-6F2A9C': ['Arsip panitia', F('FLAG_IDOR_L2')],
+    'INV-2026-1138': ['Budi', 'Tagihan kegiatan kelas: belum lunas.']
   };
-  const ref = params.get('id') || '2101';
+  const ref = params.get('id') || 'INV-2026-0412';
   if (!Object.prototype.hasOwnProperty.call(invoices, ref)) return result('Invoice tidak ditemukan.', false, '', { record: null, requestedId: ref });
   const row = invoices[ref];
-  return result('Invoice berhasil diambil.', row[1] === F('FLAG_IDOR_L2'), '', { record: { id: Number(ref), owner: row[0], detail: row[1] } });
+  return result('Invoice berhasil diambil.', row[1] === F('FLAG_IDOR_L2'), '', { record: { id: ref, owner: row[0], detail: row[1] } });
 }
 
 function idor3(params) {
   const docs = {
-    9001: ['student-1007', 'Nilai rapor: 80.'],
-    9002: ['teacher-9001', F('FLAG_IDOR_L3')],
-    9003: ['public', 'Jadwal ujian tersedia.']
+    'DOC-4B7A-92': ['student-1007', 'Nilai rapor: 80.'],
+    'NOTE-9D2F-A71C': ['teacher-9001', F('FLAG_IDOR_L3')],
+    'PUB-3381': ['public', 'Jadwal ujian tersedia.']
   };
-  const doc = params.get('id') || '9001';
+  const doc = params.get('id') || 'DOC-4B7A-92';
   if (!Object.prototype.hasOwnProperty.call(docs, doc)) return result('Dokumen tidak ditemukan.', false, '', { record: null, requestedId: doc });
   const row = docs[doc];
-  return result('Dokumen berhasil diambil.', row[1] === F('FLAG_IDOR_L3'), '', { record: { id: Number(doc), owner: row[0], isi: row[1] } });
+  return result('Dokumen berhasil diambil.', row[1] === F('FLAG_IDOR_L3'), '', { record: { id: doc, owner: row[0], isi: row[1] } });
 }
 
 const challenges = [
@@ -299,8 +299,8 @@ const challenges = [
   { slug: 'lfi-2', env: 'FLAG_LFI_L2', level: 2, category: 'LFI / Path Traversal', title: 'Arsip Backup', points: 200, description: 'Portal informasi lama menampilkan pengumuman dan kontak dari file server. Beberapa arsip masih tersimpan di mesin yang sama.', objective: 'Baca salah satu arsip yang tidak ditautkan di portal.', hint: 'Lihat isi respons untuk parent directory dan perhatikan bagaimana separator path diproses.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'pengumuman.txt' }], defaults: { file: 'pengumuman.txt' }, run: lfi2 },
   { slug: 'lfi-3', env: 'FLAG_LFI_L3', level: 3, category: 'LFI / Path Traversal', title: 'Portal Arsip', points: 300, description: 'Portal dokumen menampilkan halaman publik sekolah. Arsip lama tetap ada di server walau tautannya sudah dihapus.', objective: 'Temukan isi arsip dari struktur direktori portal.', hint: 'Bandingkan tampilan parameter di Repeater dengan tahap decode yang dilakukan aplikasi.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'beranda.txt' }], defaults: { file: 'beranda.txt' }, run: lfi3 },
   { slug: 'idor-1', env: 'FLAG_IDOR', level: 1, category: 'IDOR', title: 'E-Rapor', points: 100, description: 'Portal sekolah menyediakan halaman rapor pribadi. Petugas wali kelas menggunakan sistem yang sama untuk melihat data kelas.', objective: 'Buka record rapor yang tidak muncul pada akun siswa.', hint: 'Bandingkan objek yang dikembalikan saat nilai ID pada request berubah.', fields: [{ name: 'id', label: 'Parameter ID rapor: id', placeholder: '1' }], defaults: { id: '1' }, run: idor1 },
-  { slug: 'idor-2', env: 'FLAG_IDOR_L2', level: 2, category: 'IDOR', title: 'Invoice Kegiatan', points: 200, description: 'Portal keuangan sekolah menampilkan invoice kegiatan milik peserta. Rincian dokumen dimuat oleh layanan terpisah saat halaman dibuka.', objective: 'Temukan invoice arsip panitia yang tidak terlihat pada akun peserta.', hint: 'Bandingkan request halaman dengan request yang memuat rincian invoice. Periksa bagian header request.', fields: [], defaults: {}, run: idor2 },
-  { slug: 'idor-3', env: 'FLAG_IDOR_L3', level: 3, category: 'IDOR', title: 'Catatan Wali Kelas', points: 300, description: 'Portal kesiswaan mengirim permintaan JSON untuk memuat dokumen pendampingan siswa.', objective: 'Buka catatan wali kelas yang bukan milik akun siswa.', hint: 'Periksa method dan body request JSON. Nilai ID dokumen dikirim di dalam body.', fields: [], defaults: {}, run: idor3 }
+  { slug: 'idor-2', env: 'FLAG_IDOR_L2', level: 2, category: 'IDOR', title: 'Invoice Kegiatan', points: 200, description: 'Portal keuangan sekolah menampilkan invoice kegiatan milik peserta. Referensi invoice arsip tidak memakai nomor yang berdekatan dan tidak ditampilkan pada form.', objective: 'Temukan dan buka invoice arsip panitia yang tidak terlihat pada akun peserta.', hint: 'Periksa respons request lain yang muncul saat portal dibuka. Salah satunya memuat metadata transaksi.', fields: [], defaults: {}, run: idor2 },
+  { slug: 'idor-3', env: 'FLAG_IDOR_L3', level: 3, category: 'IDOR', title: 'Catatan Wali Kelas', points: 300, description: 'Portal kesiswaan memuat catatan pendampingan melalui request JSON. Notifikasi menyertakan kode lampiran internal.', objective: 'Temukan dan buka catatan wali kelas yang tidak menjadi milik akun siswa.', hint: 'Periksa body JSON pada request dokumen dan respons notifikasi. Kode lampiran mungkin perlu diurai sebelum digunakan.', fields: [], defaults: {}, run: idor3 }
 ];
 
 const aliases = { kantin: 'sqli-1', ping: 'cmdi-1', mading: 'lfi-1', rapor: 'idor-1' };
@@ -425,8 +425,8 @@ function idorPortalPage(challenge, params, output) {
   const config = challenge.slug === 'idor-1'
     ? { brand: 'E-Rapor', section: 'Akademik', heading: 'Rapor peserta didik', detailLabel: 'Ringkasan nilai', icon: 'ER', note: 'Dokumen hasil belajar semester berjalan.', defaultId: '1' }
     : challenge.slug === 'idor-2'
-      ? { brand: 'Keuangan Sekolah', section: 'Administrasi', heading: 'Rincian invoice kegiatan', detailLabel: 'Keterangan tagihan', icon: 'KS', note: 'Arsip transaksi kegiatan sekolah.', defaultId: '2101' }
-      : { brand: 'Catatan Wali Kelas', section: 'Kesiswaan', heading: 'Dokumen pendampingan', detailLabel: 'Isi catatan', icon: 'WK', note: 'Dokumen internal wali kelas.', defaultId: '9001' };
+      ? { brand: 'Keuangan Sekolah', section: 'Administrasi', heading: 'Rincian invoice kegiatan', detailLabel: 'Keterangan tagihan', icon: 'KS', note: 'Arsip transaksi kegiatan sekolah.', defaultId: 'INV-2026-0412' }
+      : { brand: 'Catatan Wali Kelas', section: 'Kesiswaan', heading: 'Dokumen pendampingan', detailLabel: 'Isi catatan', icon: 'WK', note: 'Dokumen internal wali kelas.', defaultId: 'DOC-4B7A-92' };
   const currentId = params.get('id') || config.defaultId;
   const recordHtml = record
     ? '<article id="school-record" class="school-record" data-record-id="' + esc(record.id) + '" data-owner="' + esc(record.owner) + '">' +
@@ -447,15 +447,15 @@ function idorPortalPage(challenge, params, output) {
       ? 'Rincian invoice akan dimuat dari layanan keuangan'
       : 'Catatan akan dimuat dari layanan kesiswaan';
   const apiScript = isAjax
-    ? '<script>(function(){var mode=' + JSON.stringify(challenge.slug) + ';var form=document.getElementById("record-lookup");var input=document.getElementById("record-id");var card=document.getElementById("school-record");var state=document.getElementById("record-state");var number=document.getElementById("record-number");var owner=document.getElementById("record-owner");var value=document.getElementById("record-value");var chip=document.getElementById("record-chip");async function loadRecord(id){try{var response;if(mode==="idor-2"){response=await fetch("/idor-2/record",{method:"GET",headers:{"X-Invoice-Id":id},cache:"no-store"});}else{response=await fetch("/idor-3/record",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({document_id:id}),cache:"no-store"});}var data=await response.json();card.classList.toggle("record-missing",!response.ok||!data.record);card.dataset.recordId=data.record?String(data.record.id):"";card.dataset.owner=data.record?String(data.record.owner):"";number.textContent=data.record?String(data.record.id):id;owner.textContent=data.record?String(data.record.owner):"—";value.textContent=data.record?(data.record.detail||data.record.isi||""):(data.error||"Dokumen tidak ditemukan.");state.textContent=data.record?"RECORD BERHASIL DIMUAT":"DATA TIDAK DITEMUKAN";if(chip)chip.textContent=data.record?"Tersedia":"Tidak ditemukan";}catch(error){state.textContent="LAYANAN TIDAK DAPAT DIHUBUNGI";value.textContent="Periksa koneksi lalu coba lagi.";}}form.addEventListener("submit",function(event){event.preventDefault();loadRecord(input.value.trim());});loadRecord(input.value);})();</script>'
+    ? '<script>(function(){var mode=' + JSON.stringify(challenge.slug) + ';var form=document.getElementById("record-lookup");var input=document.getElementById("record-id");var card=document.getElementById("school-record");var state=document.getElementById("record-state");var number=document.getElementById("record-number");var owner=document.getElementById("record-owner");var value=document.getElementById("record-value");var chip=document.getElementById("record-chip");var related=document.getElementById("related-summary");async function loadRecord(id){try{var response;if(mode==="idor-2"){response=await fetch("/idor-2/record",{method:"GET",headers:{"X-Invoice-Id":id},cache:"no-store"});}else{response=await fetch("/idor-3/record",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({document_id:id}),cache:"no-store"});}var data=await response.json();card.classList.toggle("record-missing",!response.ok||!data.record);card.dataset.recordId=data.record?String(data.record.id):"";card.dataset.owner=data.record?String(data.record.owner):"";number.textContent=data.record?String(data.record.id):id;owner.textContent=data.record?String(data.record.owner):"—";value.textContent=data.record?(data.record.detail||data.record.isi||""):(data.error||"Dokumen tidak ditemukan.");state.textContent=data.record?"RECORD BERHASIL DIMUAT":"DATA TIDAK DITEMUKAN";if(chip)chip.textContent=data.record?"Tersedia":"Tidak ditemukan";}catch(error){state.textContent="LAYANAN TIDAK DAPAT DIHUBUNGI";value.textContent="Periksa koneksi lalu coba lagi.";}}async function loadRelated(){try{var response=mode==="idor-2"?await fetch("/idor-2/activity",{cache:"no-store"}):await fetch("/idor-3/notifications",{cache:"no-store"});var data=await response.json();if(related)related.textContent=mode==="idor-2"?(data.events?.length||0)+" aktivitas pembayaran tersedia.":(data.notifications?.length||0)+" notifikasi belum dibaca.";}catch(error){if(related)related.textContent="Informasi terkait belum tersedia.";}}form.addEventListener("submit",function(event){event.preventDefault();loadRecord(input.value.trim());});loadRecord(input.value);loadRelated();})();</script>'
     : '';
   const html = '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10243c"><title>' + title + '</title>' + pageStyle + '</head><body>' +
     '<header class="school-top"><div class="school-top-inner"><a class="school-brand" href="/"><span class="school-logo">' + esc(config.icon) + '</span><span>SMK NUSANTARA DIGITAL<small>SISTEM INFORMASI AKADEMIK</small></span></a><div class="school-account"><span class="avatar">S</span><span class="account-name">Siswa · Portal Akademik</span></div></div></header>' +
     '<div class="school-subbar"><div class="school-subbar-inner"><span>Portal Akademik <b>› ' + esc(config.section) + '</b></span><span>Semester Ganjil · Tahun Ajaran 2026/2027</span></div></div>' +
     '<div class="school-shell"><aside class="school-sidebar"><div class="sidebar-label">Menu utama</div><div class="sidebar-link"><span class="sidebar-icon">⌂</span>Beranda</div><div class="sidebar-link active"><span class="sidebar-icon">▤</span>' + esc(config.brand) + '</div><div class="sidebar-link"><span class="sidebar-icon">◷</span>Riwayat dokumen</div><div class="sidebar-link"><span class="sidebar-icon">⚙</span>Pengaturan akun</div></aside>' +
     '<main class="school-main"><div class="school-breadcrumb">Beranda　›　' + esc(config.section) + '　›　<b>' + esc(config.brand) + '</b></div><section class="school-heading"><div><div class="school-kicker">Layanan ' + esc(config.section) + '</div><h1>' + esc(config.brand) + '</h1><p>Kelola dan lihat dokumen akademik yang tersedia.</p></div><span class="term-chip">Portal aktif</span></section>' +
-    '<section class="lookup-card"><div class="lookup-head"><strong>Cari dokumen</strong><span>' + esc(formDescription) + '</span></div><form id="record-lookup" class="lookup-form" method="get" action="/' + esc(challenge.slug) + '"><div class="lookup-field"><label for="record-id">' + (challenge.slug === 'idor-1' ? 'Nomor rapor · parameter id' : 'Nomor dokumen') + '</label><input id="record-id" type="text" inputmode="numeric" name="id" value="' + esc(currentId) + '" autocomplete="off" aria-label="ID dokumen"></div><button type="submit">Tampilkan dokumen</button></form></section>' +
-    recordHtml + '</main></div><footer class="school-footer"><span>SMK NUSANTARA DIGITAL · PORTAL AKADEMIK</span><span>Dokumen ditampilkan sesuai permintaan layanan.</span></footer>' + apiScript + '</body></html>';
+    '<section class="lookup-card"><div class="lookup-head"><strong>Cari dokumen</strong><span>' + esc(formDescription) + '</span></div><form id="record-lookup" class="lookup-form" method="get" action="/' + esc(challenge.slug) + '"><div class="lookup-field"><label for="record-id">' + (challenge.slug === 'idor-1' ? 'Nomor rapor · parameter id' : 'Nomor dokumen') + '</label><input id="record-id" type="text" ' + (challenge.slug === 'idor-1' ? 'inputmode="numeric"' : 'inputmode="text"') + ' name="id" value="' + esc(currentId) + '" autocomplete="off" aria-label="ID dokumen"></div><button type="submit">Tampilkan dokumen</button></form></section>' +
+    recordHtml + (isAjax ? '<section class="lookup-card related-card"><div class="lookup-head"><strong>Aktivitas terkait</strong><span>Informasi terbaru dari layanan sekolah</span></div><p id="related-summary" class="record-note">Memuat informasi…</p></section>' : '') + '</main></div><footer class="school-footer"><span>SMK NUSANTARA DIGITAL · PORTAL AKADEMIK</span><span>Dokumen ditampilkan sesuai permintaan layanan.</span></footer>' + apiScript + '</body></html>';
   return { html, responseType: 'text/html; charset=utf-8', statusCode: record ? 200 : 404 };
 }
 
@@ -590,6 +590,24 @@ async function route(req, res) {
     }
     return submitFlag(req, res, challenge);
   }
+  if (page === 'idor-2/activity' || page === 'idor-3/notifications') {
+    if (req.method !== 'GET') {
+      res.statusCode = 405;
+      res.setHeader('allow', 'GET');
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      return res.end(JSON.stringify({ error: 'Gunakan method GET.' }));
+    }
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    if (page === 'idor-2/activity') {
+      return res.end(JSON.stringify({
+        events: [{ time: '2026-11-18 14:32', summary: 'Rekonsiliasi invoice kegiatan', batch: 'PENSI-17', invoice_ref: 'INV-ARCH-6F2A9C' }]
+      }));
+    }
+    return res.end(JSON.stringify({
+      notifications: [{ time: '2026-11-21 09:14', title: 'Catatan pendampingan diperbarui', attachment_code: Buffer.from('NOTE-9D2F-A71C').toString('base64') }]
+    }));
+  }
   const idorRecordMatch = page.match(/^idor-([23])\/record$/i);
   if (idorRecordMatch) {
     const slug = 'idor-' + idorRecordMatch[1];
@@ -661,7 +679,7 @@ async function route(req, res) {
     return res.end(notFound());
   }
   if (challenge.slug === 'idor-2' || challenge.slug === 'idor-3') {
-    const defaultId = challenge.slug === 'idor-2' ? '2101' : '9001';
+    const defaultId = challenge.slug === 'idor-2' ? 'INV-2026-0412' : 'DOC-4B7A-92';
     const baseline = new URLSearchParams({ id: defaultId });
     try {
       const output = challenge.run(baseline);
@@ -712,9 +730,4 @@ module.exports = async (req, res) => {
       res.setHeader('content-type', 'application/json; charset=utf-8');
       return res.end(JSON.stringify({ error: 'Terjadi kesalahan di server. Coba lagi nanti.' }));
     } catch (sendError) {
-      console.error('[route] failed to send error response:', sendError);
-      return res.end();
-    }
-  }
-};
-
+      console.error(

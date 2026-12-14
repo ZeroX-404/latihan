@@ -15,7 +15,7 @@ Setiap soal memiliki flag berbeda. Empat nama lama tetap dipakai untuk Level 1; 
 
 Klik kartu tantangan untuk membuka halaman deskripsi. Tombol **Akses Tantangan** membuka situs target di tab baru; panduan di tab deskripsi mengingatkan peserta untuk kembali ke sana setelah menemukan flag. Situs target punya tampilan berbeda sesuai skenario: Kantin Digital, SIBEASISWA, LogTrack, NetCheck, BackupVault, MonitorX, Mading Digital, Portal Informasi, E-Arsip, dan portal SMK fiktif.
 
-Buka target melalui browser yang memakai Burp Proxy. Di **Proxy → HTTP history**, kirim request yang relevan ke **Repeater**, ubah parameter atau bagian request yang sedang diuji, lalu bandingkan respons. Untuk SQLi, CMDi, LFI, serta IDOR Level 1, request utama berupa GET dengan query. IDOR Level 2 memuat record lewat `GET /idor-2/record` dan header `X-Invoice-Id`. IDOR Level 3 memuat record lewat `POST /idor-3/record` dengan JSON body berisi `document_id`. Setelah memperoleh flag, kembali ke tab deskripsi lalu kirim lewat **Kirim Flag**.
+Buka target melalui browser yang memakai Burp Proxy. Di **Proxy → HTTP history**, kirim request yang relevan ke **Repeater**, ubah parameter atau bagian request yang sedang diuji, lalu bandingkan respons. Untuk SQLi, CMDi, LFI, serta IDOR Level 1, request utama berupa GET dengan query. IDOR Level 2 memuat record lewat `GET /idor-2/record` dan header `X-Invoice-Id`; Level 3 memakai `POST /idor-3/record` dengan JSON body `document_id`. Pada dua level IDOR tersebut, perhatikan juga request pendamping yang dimuat portal dan respons JSON-nya. Setelah memperoleh flag, kembali ke tab deskripsi lalu kirim lewat **Kirim Flag**.
 
 Contoh request target:
 
@@ -24,11 +24,11 @@ GET /sqli-3?q=Login+berhasil HTTP/2
 Host: lks-web1-epens-projects.vercel.app
 ```
 
-Request IDOR memakai bentuk berbeda pada tiap level: query `id`, header `X-Invoice-Id`, lalu JSON body `document_id`. Semua dapat diperiksa dan diubah melalui Burp Repeater. Request IDOR Level 2 dan 3 berasal dari pemuatan data AJAX pada portal, sehingga muncul sebagai request terpisah di HTTP history.
+Request IDOR memakai bentuk berbeda pada tiap level: query `id`, header `X-Invoice-Id`, lalu JSON body `document_id`. Semua dapat diperiksa dan diubah melalui Burp Repeater. Level 1 melatih penggantian ID sederhana. Level 2 memakai referensi invoice yang ditemukan di respons aktivitas. Level 3 menambahkan kode lampiran Base64 pada respons notifikasi yang perlu diurai sebelum nilainya dipakai di JSON body. Ini melatih penelusuran request, pembacaan respons, dan pemahaman encoding sebelum mengubah objek.
 
 ## Cara kerja backend
 
-Soal SQLi menjalankan query pada engine SQLite dengan tabel dan baris yang disiapkan untuk latihan. Database berada di memori instance fungsi Vercel dan tidak disimpan permanen lintas instance. CMDi, LFI, dan IDOR menggunakan simulator dengan data serta operasi yang dibatasi; input tidak menjalankan perintah OS sungguhan atau membaca file server. CMDi menampilkan keluaran dari shell simulator, sedangkan LFI menggunakan sistem file virtual dan menampilkan directory listing untuk direktori. Data IDOR merupakan record contoh yang disimpan di kode simulator, bukan database sekolah. Portal tetap mengirim request HTTP normal sehingga peserta dapat mempelajari pengujian query, header, dan JSON body di Burp.
+Soal SQLi menjalankan query pada engine SQLite dengan tabel dan baris yang disiapkan untuk latihan. Database berada di memori instance fungsi Vercel dan tidak disimpan permanen lintas instance. CMDi, LFI, dan IDOR menggunakan simulator dengan data serta operasi yang dibatasi; input tidak menjalankan perintah OS sungguhan atau membaca file server. CMDi menampilkan keluaran dari shell simulator, sedangkan LFI menggunakan sistem file virtual dan menampilkan directory listing untuk direktori. Data IDOR berupa record contoh pada simulator, bukan database sekolah. Portal tetap mengirim request HTTP normal sehingga peserta dapat mempelajari request query, header, JSON body, HTTP history, dan Repeater di Burp.
 
 Halaman deskripsi tantangan terpisah dari situs target. Sebagian target melakukan request AJAX ke endpoint record, sedangkan halaman detail menangani submit flag melalui POST. Endpoint API lama `/lab-api/*` tetap tidak digunakan.
 
@@ -64,4 +64,4 @@ Project menggunakan Node.js 24 dan handler Vercel di `api/index.js`. Input peser
 
 Server tidak akan mati total kalau satu bagian gagal: `node:sqlite` dimuat dengan fallback, jadi kalau suatu saat runtime Node di server berubah dan SQLite tidak tersedia, hanya tiga soal SQLi yang memberi pesan "belum siap" — soal CMDi, LFI, dan IDOR tetap jalan. Begitu juga satu flag yang belum diset: hanya soal itu yang mengembalikan error (503, pesannya umum ke peserta), bukan seluruh situs. Alasan sebenarnya selalu tercatat di Vercel → project kamu → **Logs**, bukan diekspos ke peserta.
 
-Pernyataan soal dan hint untuk CTFd ada di `SOAL_CTFd.md`.
+Pernyataan soal dan hint untuk 
