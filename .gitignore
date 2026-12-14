@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+.vercel
+node_modules/
+WRITEUP_PANITIA.md
