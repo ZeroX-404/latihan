@@ -376,16 +376,13 @@ function challengePage(challenge) {
 }
 
 function targetPage(challenge, params, output) {
-  const isIdor = challenge.category === 'IDOR';
+  if (challenge.category === 'IDOR') return idorPortalPage(challenge, params, output);
   const isSql = challenge.category === 'SQL Injection';
   const isCmd = challenge.category === 'Command Injection';
   const fieldHtml = challenge.fields.map(item => field(item.name, item.label, item.placeholder, params.get(item.name) ?? challenge.defaults[item.name])).join('');
-  const responseTitle = isSql ? 'Hasil pencarian database' : isCmd ? 'Output pemeriksaan host' : isIdor ? 'HTTP response · application/json' : 'Isi file yang diminta';
+  const responseTitle = isSql ? 'Hasil pencarian database' : isCmd ? 'Output pemeriksaan host' : 'Isi file yang diminta';
   let responseHtml;
-  if (isIdor) {
-    const body = output.record ? { record: output.record } : { error: output.output, requestedId: output.requestedId };
-    responseHtml = '<pre class="target-json">' + esc(JSON.stringify(body, null, 2)) + '</pre>';
-  } else if (isSql && !output.output.startsWith('Database:')) {
+  if (isSql && !output.output.startsWith('Database:')) {
     const rows = output.output === 'Kueri berhasil dijalankan, tetapi belum ada hasil.' ? [] : output.output.split(/\r?\n/).map(row => row.split(/\s+\|\s+/));
     responseHtml = rows.length
       ? '<table class="target-table"><tbody>' + rows.map(row => '<tr>' + row.map(value => '<td>' + esc(value) + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
@@ -395,13 +392,43 @@ function targetPage(challenge, params, output) {
   } else {
     responseHtml = '<pre>' + esc(output.output) + '</pre>';
   }
-  const typeLabel = isSql ? 'Database portal' : isCmd ? 'Network diagnostics' : isIdor ? 'School records API' : 'Document viewer';
+  const typeLabel = isSql ? 'Database portal' : isCmd ? 'Network diagnostics' : 'Document viewer';
   const content = '<main class="target-main"><a class="target-back" href="/challenge/' + esc(challenge.slug) + '">← Kembali ke challenge</a>' +
     '<section class="target-banner"><div class="eyebrow">' + esc(typeLabel) + '</div><h1>' + esc(challenge.title) + '</h1><p>Service response · GET /' + esc(challenge.slug) + '</p></section>' +
-    '<section class="target-panel"><h2>' + (isSql ? 'Cari data' : isCmd ? 'Periksa host' : isIdor ? 'Buka record' : 'Buka dokumen') + '</h2><form class="target-form" method="get" action="/' + esc(challenge.slug) + '">' + fieldHtml + '<button class="btn btn-primary" type="submit">' + (isSql ? 'Cari' : isCmd ? 'Jalankan pemeriksaan' : isIdor ? 'Tampilkan record' : 'Buka file') + '</button></form></section>' +
-    '<section class="target-panel"><h2>' + esc(responseTitle) + '</h2><div class="target-response"><div class="target-response-head">HTTP ' + (output.output.startsWith('Database:') ? '500 Internal Server Error' : '200 OK') + ' · ' + (isIdor ? 'application/json' : 'text/html') + '</div>' + responseHtml + '</div></section></main>';
-  const responseType = isIdor ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8';
-  return { html: shell(content, challenge.title + ' — Target'), responseType };
+    '<section class="target-panel"><h2>' + (isSql ? 'Cari data' : isCmd ? 'Periksa host' : 'Buka dokumen') + '</h2><form class="target-form" method="get" action="/' + esc(challenge.slug) + '">' + fieldHtml + '<button class="btn btn-primary" type="submit">' + (isSql ? 'Cari' : isCmd ? 'Jalankan pemeriksaan' : 'Buka file') + '</button></form></section>' +
+    '<section class="target-panel"><h2>' + esc(responseTitle) + '</h2><div class="target-response"><div class="target-response-head">HTTP ' + (output.output.startsWith('Database:') ? '500 Internal Server Error' : '200 OK') + ' · text/html</div>' + responseHtml + '</div></section></main>';
+  return { html: shell(content, challenge.title + ' — Target'), responseType: 'text/html; charset=utf-8' };
+}
+
+function idorPortalPage(challenge, params, output) {
+  const record = output.record;
+  const config = challenge.slug === 'idor-1'
+    ? { brand: 'E-Rapor', section: 'Akademik', heading: 'Rapor peserta didik', detailLabel: 'Ringkasan nilai', icon: 'ER', note: 'Dokumen hasil belajar semester berjalan.' }
+    : challenge.slug === 'idor-2'
+      ? { brand: 'Keuangan Sekolah', section: 'Administrasi', heading: 'Rincian invoice kegiatan', detailLabel: 'Keterangan tagihan', icon: 'KS', note: 'Arsip transaksi kegiatan sekolah.' }
+      : { brand: 'Catatan Wali Kelas', section: 'Kesiswaan', heading: 'Dokumen pendampingan', detailLabel: 'Isi catatan', icon: 'WK', note: 'Dokumen internal wali kelas.' };
+  const currentId = params.get('id') || '';
+  const recordHtml = record
+    ? '<article class="school-record" data-record-id="' + esc(record.id) + '" data-owner="' + esc(record.owner) + '">' +
+      '<div class="record-top"><div><span class="small-label">RECORD BERHASIL DIMUAT</span><h2>' + esc(config.heading) + '</h2></div><span class="status-chip">Tersedia</span></div>' +
+      '<div class="record-grid"><div class="record-cell"><span>Nomor dokumen</span><strong>' + esc(record.id) + '</strong></div>' +
+      '<div class="record-cell"><span>Nama pemilik</span><strong>' + esc(record.owner) + '</strong></div>' +
+      '<div class="record-cell record-full"><span>' + esc(config.detailLabel) + '</span><strong class="record-value">' + esc(record.rapor ?? record.detail ?? record.isi ?? '') + '</strong></div></div>' +
+      '<p class="record-note">' + esc(config.note) + '</p></article>'
+    : '<article class="school-record record-missing" data-record-id="" data-owner=""><span class="small-label">DATA TIDAK DITEMUKAN</span><h2>Dokumen tidak tersedia</h2><p>Periksa kembali nomor dokumen yang diminta.</p><div class="error-code">ID ' + esc(output.requestedId || currentId) + ' tidak memiliki record aktif.</div></article>';
+  const pageStyle = '<style>' +
+    ':root{color-scheme:light;--ink:#15243b;--muted:#66768c;--line:#dfe6ef;--blue:#1e4b83;--blue2:#2f6ba9;--wash:#f4f7fb;--white:#fff;--green:#18794e}' +
+    'a{color:inherit;text-decoration:none}*{box-sizing:border-box}body{margin:0;background:var(--wash);color:var(--ink);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}.school-top{height:72px;background:#10243c;color:#fff}.school-top-inner{max-width:1180px;height:100%;margin:auto;padding:0 24px;display:flex;align-items:center;justify-content:space-between}a.school-brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none;font-weight:800;letter-spacing:.015em}.school-logo{width:39px;height:39px;display:grid;place-items:center;border-radius:11px;background:#fff;color:#173c68;font-size:12px;font-weight:950}.school-brand small{display:block;color:#afc3dc;font-size:10px;font-weight:600;letter-spacing:.12em}.school-account{display:flex;align-items:center;gap:10px;color:#d7e2ef;font-size:12px}.avatar{width:31px;height:31px;border-radius:50%;display:grid;place-items:center;background:#dce9f8;color:#18385c;font-weight:800}.school-subbar{background:#fff;border-bottom:1px solid var(--line)}.school-subbar-inner{max-width:1180px;margin:auto;padding:11px 24px;display:flex;justify-content:space-between;color:var(--muted);font-size:12px}.school-subbar b{color:var(--blue)}.school-shell{max-width:1180px;margin:30px auto 54px;padding:0 24px;display:grid;grid-template-columns:225px minmax(0,1fr);gap:25px}.school-sidebar{align-self:start;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 12px;box-shadow:0 4px 16px rgba(22,43,69,.035)}.sidebar-label{padding:6px 10px 11px;color:#8190a3;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}.sidebar-link{display:flex;align-items:center;gap:10px;padding:10px;border-radius:8px;color:#586980;font-size:13px}.sidebar-link.active{background:#edf4fc;color:#1c4c80;font-weight:750}.sidebar-icon{width:20px;text-align:center;color:#6483a9}.school-main{min-width:0}.school-breadcrumb{font-size:12px;color:#8190a3;margin:1px 0 9px}.school-breadcrumb b{color:#4b5d73}.school-heading{display:flex;justify-content:space-between;gap:18px;align-items:end;margin-bottom:20px}.school-heading h1{font-size:clamp(25px,4vw,34px);letter-spacing:-.035em;line-height:1.15;margin:3px 0 5px}.school-heading p{color:var(--muted);margin:0;font-size:13px}.school-kicker{font-size:10px;color:var(--blue2);font-weight:850;letter-spacing:.13em;text-transform:uppercase}.term-chip{flex:none;border:1px solid #d7e1ed;border-radius:99px;background:#fff;padding:7px 11px;color:#60728a;font-size:11px}.lookup-card,.school-record{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 5px 20px rgba(22,43,69,.035)}.lookup-card{padding:17px 19px;margin-bottom:15px}.lookup-head{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:11px}.lookup-head strong{font-size:14px}.lookup-head span{font-size:11px;color:var(--muted)}.lookup-form{display:flex;gap:9px;align-items:end}.lookup-field{flex:1}.lookup-field label{display:block;color:#52647b;font-size:11px;font-weight:700;margin-bottom:5px}.lookup-field input{width:100%;height:42px;border:1px solid #cbd6e3;border-radius:8px;padding:0 12px;color:#172b45;background:#fff;font:14px ui-monospace,SFMono-Regular,Consolas,monospace}.lookup-field input:focus{outline:3px solid #dceafa;border-color:#5c83b1}.lookup-form button{height:42px;border:0;border-radius:8px;background:var(--blue);color:#fff;padding:0 17px;font-weight:750;cursor:pointer}.lookup-form button:hover{background:var(--blue2)}.school-record{padding:21px 22px}.record-top{display:flex;align-items:start;justify-content:space-between;gap:12px;border-bottom:1px solid #edf0f4;padding-bottom:17px;margin-bottom:17px}.small-label{font-size:9px;font-weight:850;letter-spacing:.14em;color:#718299}.record-top h2,.school-record h2{font-size:20px;line-height:1.25;margin:5px 0 0;letter-spacing:-.02em}.status-chip{border:1px solid #cce8d9;border-radius:99px;padding:5px 10px;background:#eff9f3;color:var(--green);font-size:10px;font-weight:800}.record-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.record-cell{border:1px solid #e8edf3;border-radius:9px;padding:12px 14px;background:#fbfcfe;min-width:0}.record-cell span{display:block;color:#76869a;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}.record-cell strong{display:block;color:#1b2d45;font-size:14px;overflow-wrap:anywhere}.record-full{grid-column:1/-1}.record-value{white-space:pre-wrap}.record-note{margin:14px 0 0;color:#8592a3;font-size:11px}.record-missing{border-left:4px solid #d28a37}.record-missing h2{margin:6px 0}.record-missing p{color:var(--muted);margin:0 0 12px}.error-code{background:#f7f8fa;padding:10px 12px;border-radius:7px;color:#65748a;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}.school-footer{max-width:1180px;margin:0 auto;padding:0 24px 25px;color:#8290a2;font-size:10px;display:flex;justify-content:space-between;gap:12px}@media(max-width:700px){.school-shell{grid-template-columns:1fr;margin-top:20px}.school-sidebar{display:none}.school-heading{align-items:start;flex-direction:column}.school-top-inner,.school-subbar-inner{padding-left:16px;padding-right:16px}.school-shell{padding-left:16px;padding-right:16px}.school-footer{padding-left:16px;padding-right:16px}.school-account .account-name{display:none}}@media(max-width:440px){.lookup-form{align-items:stretch;flex-direction:column}.lookup-form button{width:100%}.record-grid{grid-template-columns:1fr}.record-full{grid-column:auto}.term-chip{display:none}.school-subbar-inner span:last-child{display:none}.school-record{padding:17px}}' +
+    '</style>';
+  const title = esc(config.brand + ' — Portal Akademik SMKN 2 Jombang');
+  const html = '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10243c"><title>' + title + '</title>' + pageStyle + '</head><body>' +
+    '<header class="school-top"><div class="school-top-inner"><a class="school-brand" href="/"><span class="school-logo">' + esc(config.icon) + '</span><span>SMKN 2 JOMBANG<small>SISTEM INFORMASI AKADEMIK</small></span></a><div class="school-account"><span class="avatar">S</span><span class="account-name">Siswa · Portal Akademik</span></div></div></header>' +
+    '<div class="school-subbar"><div class="school-subbar-inner"><span>Portal Akademik <b>› ' + esc(config.section) + '</b></span><span>Semester Ganjil · Tahun Ajaran 2026/2027</span></div></div>' +
+    '<div class="school-shell"><aside class="school-sidebar"><div class="sidebar-label">Menu utama</div><div class="sidebar-link"><span class="sidebar-icon">⌂</span>Beranda</div><div class="sidebar-link active"><span class="sidebar-icon">▤</span>' + esc(config.brand) + '</div><div class="sidebar-link"><span class="sidebar-icon">◷</span>Riwayat dokumen</div><div class="sidebar-link"><span class="sidebar-icon">⚙</span>Pengaturan akun</div></aside>' +
+    '<main class="school-main"><div class="school-breadcrumb">Beranda　›　' + esc(config.section) + '　›　<b>' + esc(config.brand) + '</b></div><section class="school-heading"><div><div class="school-kicker">Layanan ' + esc(config.section) + '</div><h1>' + esc(config.brand) + '</h1><p>Kelola dan lihat dokumen akademik yang tersedia.</p></div><span class="term-chip">Portal aktif</span></section>' +
+    '<section class="lookup-card"><div class="lookup-head"><strong>Cari dokumen</strong><span>Masukkan nomor dokumen untuk melihat detail</span></div><form class="lookup-form" method="get" action="/' + esc(challenge.slug) + '"><div class="lookup-field"><label for="record-id">Nomor dokumen · parameter id</label><input id="record-id" type="text" inputmode="numeric" name="id" value="' + esc(currentId) + '" autocomplete="off" aria-label="ID dokumen"></div><button type="submit">Tampilkan dokumen</button></form></section>' +
+    recordHtml + '</main></div><footer class="school-footer"><span>SMKN 2 JOMBANG · PORTAL AKADEMIK</span><span>Dokumen ditampilkan sesuai permintaan layanan.</span></footer></body></html>';
+  return { html, responseType: 'text/html; charset=utf-8', statusCode: record ? 200 : 404 };
 }
 
 async function submitFlag(req, res, challenge) {
@@ -547,13 +574,12 @@ async function route(req, res) {
   try {
     const output = challenge.run(url.searchParams);
     const target = targetPage(challenge, url.searchParams, output);
-    if (output.output.startsWith('Database:')) res.statusCode = 500;
+    if (target.statusCode) res.statusCode = target.statusCode;
+    else if (output.output.startsWith('Database:')) res.statusCode = 500;
     res.setHeader('content-type', target.responseType);
     res.setHeader('cache-control', 'no-store');
     if (challenge.category === 'IDOR') res.setHeader('x-content-type-options', 'nosniff');
-    return res.end(challenge.category === 'IDOR'
-      ? JSON.stringify(output.record ? { record: output.record } : { error: output.output, requestedId: output.requestedId })
-      : target.html);
+    return res.end(target.html);
   } catch (error) {
     console.error('[target]', challenge.slug, error.key ? 'missing env: ' + error.key : error.message);
     res.statusCode = 503;
