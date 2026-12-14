@@ -1,0 +1,5 @@
+*.md
+WRITEUP_PANITIA.md
+.env
+.env.*
+.gitignore
