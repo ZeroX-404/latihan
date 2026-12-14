@@ -64,4 +64,4 @@ Project menggunakan Node.js 24 dan handler Vercel di `api/index.js`. Input peser
 
 Server tidak akan mati total kalau satu bagian gagal: `node:sqlite` dimuat dengan fallback, jadi kalau suatu saat runtime Node di server berubah dan SQLite tidak tersedia, hanya tiga soal SQLi yang memberi pesan "belum siap" — soal CMDi, LFI, dan IDOR tetap jalan. Begitu juga satu flag yang belum diset: hanya soal itu yang mengembalikan error (503, pesannya umum ke peserta), bukan seluruh situs. Alasan sebenarnya selalu tercatat di Vercel → project kamu → **Logs**, bukan diekspos ke peserta.
 
-Pernyataan soal dan hint untuk 
+Pernyataan soal dan hint untuk CTFd ada di `SOAL_CTFd.md`.

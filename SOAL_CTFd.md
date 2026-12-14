@@ -22,4 +22,4 @@ Format flag: `LKSJATIM{...}`. Semua tantangan berada di simulator lab. Request a
 1. Buka salah satu URL awal di browser yang memakai Burp Proxy.
 2. Klik **Akses Tantangan**. Situs target terbuka di tab baru; biarkan tab deskripsi tetap terbuka untuk submit flag.
 3. Di **Proxy → HTTP history**, pilih request target lalu klik **Send to Repeater**. Uji query pada soal SQLi/CMDi/LFI dan IDOR Level 1. Untuk IDOR Level 2 dan 3, amati respons request aktivitas/notifikasi untuk menemukan referensi record, lalu uji referensi tersebut di header `X-Invoice-Id` atau JSON body `document_id`.
-4. Kirim ulang request dan bandingkan respons. Setelah menemukan flag, kembali ke tab deskripsi dan klik **Kirim**. Catat request awal, perubahan, respons, dan alasan hasilnya di 
+4. Kirim ulang request dan bandingkan respons. Setelah menemukan flag, kembali ke tab deskripsi dan klik **Kirim**. Catat request awal, perubahan, respons, dan alasan hasilnya di writeup peserta.

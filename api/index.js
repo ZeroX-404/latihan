@@ -730,4 +730,9 @@ module.exports = async (req, res) => {
       res.setHeader('content-type', 'application/json; charset=utf-8');
       return res.end(JSON.stringify({ error: 'Terjadi kesalahan di server. Coba lagi nanti.' }));
     } catch (sendError) {
-      console.error(
+      console.error('[route] failed to send error response:', sendError);
+      return res.end();
+    }
+  }
+};
+
