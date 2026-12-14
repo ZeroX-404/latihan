@@ -44,18 +44,24 @@ Materi ini latihan konsep dan alur request, bukan salinan soal lomba. Kisi-kisi 
 
 ## Environment variables
 
-Isi setiap variabel dengan flag unik di Vercel. Jangan masukkan nilai flag ke GitHub.
+Ada **12 flag**, bukan 4 seperti versi awal. Isi semuanya di Vercel → Settings → Environment Variables, untuk environment Production (centang juga Preview kalau dipakai untuk testing). Jangan masukkan nilai flag ke GitHub.
 
 `FLAG_SQLI`, `FLAG_SQLI_L2`, `FLAG_SQLI_L3`  
 `FLAG_CMDI`, `FLAG_CMDI_L2`, `FLAG_CMDI_L3`  
 `FLAG_LFI`, `FLAG_LFI_L2`, `FLAG_LFI_L3`  
 `FLAG_IDOR`, `FLAG_IDOR_L2`, `FLAG_IDOR_L3`
 
-`.env.example` mencantumkan nama variabel untuk pengaturan lokal. Vercel harus di-deploy ulang setelah mengubah nilai env.
+`.env.example` mencantumkan nama variabel untuk pengaturan lokal.
+
+**Penting — penyebab paling umum soal kelihatan "rusak":** Vercel tidak pernah menerapkan perubahan env variable ke deployment yang sudah jalan. Setiap kali kamu menambah atau mengubah env, kamu wajib klik **Redeploy** (jangan pakai cache build lama) supaya nilai barunya kepakai. Kalau project ini kelanjutan dari versi lama yang cuma punya 4 flag, 8 flag baru (`*_L2`, `*_L3`) kemungkinan besar belum pernah ditambahkan — itu bikin semua soal Level 2 dan Level 3 kelihatan normal saat dibuka, tapi balikin error pas di-submit.
+
+**Cara cek sebelum dibagikan ke peserta:** buka `<url-kamu>/_status`. Halaman ini menampilkan 12 flag mana saja yang sudah/belum diset dan apakah SQLite tersedia di runtime, tanpa membocorkan nilai flag-nya. Halaman ini tidak ditautkan di navigasi mana pun. Supaya tidak sembarang orang bisa buka, set env `STATUS_KEY` lalu akses `/_status?key=<STATUS_KEY>`; kalau `STATUS_KEY` belum diset, halaman tetap kebuka tanpa key (dan akan bilang begitu di bagian atas halaman).
 
 ## Deployment
 
 Project menggunakan Node.js 24 dan handler Vercel di `api/index.js`. Input peserta tidak dieksekusi sebagai perintah OS. Dokumen Markdown dikecualikan dari deployment. File writeup panitia tidak ada di repo dan route `/WRITEUP_PANITIA.md` diblokir.
+
+Server tidak akan mati total kalau satu bagian gagal: `node:sqlite` dimuat dengan fallback, jadi kalau suatu saat runtime Node di server berubah dan SQLite tidak tersedia, hanya tiga soal SQLi yang memberi pesan "belum siap" — soal CMDi, LFI, dan IDOR tetap jalan. Begitu juga satu flag yang belum diset: hanya soal itu yang mengembalikan error (503, pesannya umum ke peserta), bukan seluruh situs. Alasan sebenarnya selalu tercatat di Vercel → project kamu → **Logs**, bukan diekspos ke peserta.
 
 Pernyataan soal dan hint untuk CTFd ada di `SOAL_CTFd.md`.
 

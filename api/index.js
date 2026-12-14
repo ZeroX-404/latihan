@@ -1,10 +1,35 @@
-const { DatabaseSync } = require('node:sqlite');
 const path = require('node:path').posix;
+
+// node:sqlite is stable on Node 24 (the version pinned in package.json), but
+// this require is wrapped so a misconfigured Node runtime on the host
+// degrades the SQLi challenges instead of crashing every route on the site.
+let DatabaseSync = null;
+let sqliteLoadError = null;
+try {
+  ({ DatabaseSync } = require('node:sqlite'));
+} catch (error) {
+  sqliteLoadError = error;
+  console.error('[boot] node:sqlite unavailable:', error.message);
+}
+
+const REQUIRED_FLAG_KEYS = [
+  'FLAG_SQLI', 'FLAG_SQLI_L2', 'FLAG_SQLI_L3',
+  'FLAG_CMDI', 'FLAG_CMDI_L2', 'FLAG_CMDI_L3',
+  'FLAG_LFI', 'FLAG_LFI_L2', 'FLAG_LFI_L3',
+  'FLAG_IDOR', 'FLAG_IDOR_L2', 'FLAG_IDOR_L3'
+];
+
+class MissingFlagError extends Error {
+  constructor(key) {
+    super('Missing required environment variable: ' + key);
+    this.key = key;
+  }
+}
 
 const F = key => {
   const value = process.env[key];
   if (typeof value !== 'string' || value.trim() === '') {
-    throw new Error('Missing required environment variable: ' + key);
+    throw new MissingFlagError(key);
   }
   return value;
 };
@@ -24,6 +49,9 @@ const field = (name, label, placeholder, value) =>
   '" autocomplete="off" spellcheck="false"></label>';
 
 function sqlQuery(envKey, setup, makeQuery, params) {
+  if (!DatabaseSync) {
+    throw new Error('SQLite tidak tersedia di runtime Node saat ini (' + (sqliteLoadError && sqliteLoadError.message) + ').');
+  }
   const flag = F(envKey);
   let db = sqlDatabases.get(envKey);
   try {
@@ -292,7 +320,45 @@ function notFound() {
   return shell('<main class="not-found"><span class="eyebrow">404 · ROUTE NOT FOUND</span><h1>Halaman tidak ditemukan</h1><p>Pilih salah satu misi dari dashboard latihan.</p><a class="btn btn-primary" href="/">Kembali ke dashboard</a></main>', '404 — Cyber Lab');
 }
 
-module.exports = (req, res) => {
+// Admin-only self-check, not linked from any page. Reports whether each flag
+// env var is set (name only, never the value) plus the SQLite runtime
+// status, so the organizer can confirm a deploy is complete before handing
+// the link to peserta instead of finding out live when a submit returns 503.
+// If STATUS_KEY is set in the environment, /_status requires ?key=<value> or
+// it responds 404 as if the route didn't exist; if STATUS_KEY is unset the
+// page is reachable by anyone who knows the path and says so at the top.
+function statusPage(req, res, url) {
+  const gate = process.env.STATUS_KEY;
+  if (gate && url.searchParams.get('key') !== gate) {
+    res.statusCode = 404;
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    return res.end(notFound());
+  }
+  const rows = REQUIRED_FLAG_KEYS.map(key => {
+    const ok = typeof process.env[key] === 'string' && process.env[key].trim() !== '';
+    return '<div class="side-row"><span>' + key + '</span><b style="color:' + (ok ? 'var(--lime)' : '#ff8e8e') + '">' + (ok ? 'OK' : 'BELUM DISET') + '</b></div>';
+  }).join('');
+  const missing = REQUIRED_FLAG_KEYS.filter(key => !(typeof process.env[key] === 'string' && process.env[key].trim() !== ''));
+  const banner = !gate
+    ? '<div class="objective"><strong>Perhatian</strong><span>STATUS_KEY belum diset, halaman ini bisa diakses siapa pun yang tahu path-nya. Tambahkan env STATUS_KEY lalu buka dengan ?key=... untuk menutupnya.</span></div>'
+    : '';
+  const summary = missing.length === 0
+    ? '<div class="objective"><strong>Status</strong><span>Semua 12 flag sudah diset. Lab siap dipakai.</span></div>'
+    : '<div class="objective"><strong>Status</strong><span>' + missing.length + ' dari 12 flag belum diset: ' + missing.join(', ') + '. Tambahkan di Vercel → Settings → Environment Variables, lalu redeploy — perubahan env TIDAK berlaku di deployment yang sudah jalan.</span></div>';
+  res.statusCode = 200;
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  res.setHeader('x-robots-tag', 'noindex, nofollow');
+  res.setHeader('cache-control', 'no-store');
+  return res.end(shell(
+    '<main><div class="crumb">Diagnostik panitia, tidak ditautkan di mana pun</div>' +
+    '<section class="game-title"><h1>Status Lab</h1><p>Node ' + esc(process.version) + ' · SQLite ' + (DatabaseSync ? 'tersedia' : 'TIDAK tersedia (' + esc(sqliteLoadError ? sqliteLoadError.message : '') + ')') + '</p></section>' +
+    banner + summary +
+    '<section class="side-card" style="margin-top:18px"><h3>Flag env vars</h3>' + rows + '</section></main>',
+    'Status Lab — Cyber Lab'
+  ));
+}
+
+function route(req, res) {
   const url = new URL(req.url, 'http://localhost');
   let page = (url.searchParams.get('p') ?? url.pathname.slice(1)).replace(/\/$/, '');
   res.setHeader('x-content-type-options', 'nosniff');
@@ -324,10 +390,14 @@ module.exports = (req, res) => {
       const output = challenge.run(url.searchParams);
       return res.end(JSON.stringify({ challenge: challenge.slug, category: challenge.category, level: challenge.level, ...output }));
     } catch (error) {
-      res.statusCode = 500;
-      return res.end(JSON.stringify({ error: 'Lab belum dikonfigurasi dengan lengkap.' }));
+      // The reason (missing env var, sqlite unavailable, etc.) is logged for
+      // the organizer in Vercel's function logs, never in the public response.
+      console.error('[lab-api]', challenge.slug, error.key ? 'missing env: ' + error.key : error.message);
+      res.statusCode = 503;
+      return res.end(JSON.stringify({ error: 'Soal ini belum siap di server. Coba lagi nanti atau hubungi panitia.' }));
     }
   }
+  if (page.toLowerCase() === '_status') return statusPage(req, res, url);
   page = aliases[page] || page;
   res.setHeader('content-type', 'text/html; charset=utf-8');
   if (page === '' || page === 'index') return res.end(home());
@@ -346,5 +416,23 @@ module.exports = (req, res) => {
     return res.end();
   }
   return res.end(challengePage(challenge, url.searchParams));
+}
+
+module.exports = (req, res) => {
+  try {
+    return route(req, res);
+  } catch (error) {
+    // Last-resort net: an unexpected bug here should never show Vercel's raw
+    // platform crash screen. Full detail goes to the function logs only.
+    console.error('[route] unhandled error:', error);
+    try {
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      return res.end(JSON.stringify({ error: 'Terjadi kesalahan di server. Coba lagi nanti.' }));
+    } catch (sendError) {
+      console.error('[route] failed to send error response:', sendError);
+      return res.end();
+    }
+  }
 };
 

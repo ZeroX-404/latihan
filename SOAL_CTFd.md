@@ -20,6 +20,7 @@ Format flag: `LKSJATIM{...}`. Semua tantangan berada di simulator lab. Setiap UR
 ## Alur latihan dengan Burp Suite
 
 1. Buka salah satu URL awal di browser yang memakai Burp Proxy.
-2. Buka **Proxy → HTTP history**, pilih request ke soal, lalu klik **Send to Repeater**.
-3. Ubah nilai query parameter seperti `id`, `file`, `q`, atau `host`; kirim request dan bandingkan respons.
-4. Catat request awal, perubahan yang diuji, respons, dan alasan flag ditemukan di writeup peserta.
+2. Kirim parameter contoh dari form soal satu kali. Di **Proxy → HTTP history**, cari request `GET /lab-api/<nama-soal>`; request ini terpisah dari pemuatan halaman.
+3. Klik kanan request API tersebut, pilih **Send to Repeater**, lalu ubah query parameter seperti `id`, `file`, `q`, atau `host`.
+4. Kirim ulang request dan bandingkan respons JSON. Catat request awal, perubahan yang diuji, respons, dan alasan flag ditemukan di writeup peserta.
+
