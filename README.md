@@ -13,7 +13,9 @@ Setiap soal memiliki flag berbeda. Empat nama lama tetap dipakai untuk Level 1; 
 
 ## Alur latihan dengan Burp Suite
 
-Klik kartu challenge untuk membuka halaman deskripsi seperti platform CTF. Tombol **Access Challenge** membuka target terpisah, misalnya `/idor-1?id=1` atau `/lfi-1?file=jadwal.txt`. Target ini memakai query parameter sungguhan di URL. Buka melalui browser yang memakai Burp Proxy, pilih request `GET /<slug>?<parameter>` di **Proxy → HTTP history → Send to Repeater**, lalu ubah nilainya dan bandingkan respons server. Setelah menemukan flag dari target, kembali ke halaman deskripsi dan kirim lewat **Submit Flag**.
+Klik kartu tantangan untuk membuka halaman deskripsi. Tombol **Akses Tantangan** membuka situs target di tab baru; panduan di tab deskripsi mengingatkan peserta untuk kembali ke sana setelah menemukan flag. Situs target punya tampilan berbeda sesuai skenario: Kantin Digital, SIBEASISWA, LogTrack, NetCheck, BackupVault, MonitorX, Mading Digital, Portal Informasi, E-Arsip, dan portal SMK fiktif.
+
+Buka target melalui browser yang memakai Burp Proxy. Di **Proxy → HTTP history**, kirim request yang relevan ke **Repeater**, ubah parameter atau bagian request yang sedang diuji, lalu bandingkan respons. Untuk SQLi, CMDi, LFI, serta IDOR Level 1, request utama berupa GET dengan query. IDOR Level 2 memuat record lewat `GET /idor-2/record` dan header `X-Invoice-Id`. IDOR Level 3 memuat record lewat `POST /idor-3/record` dengan JSON body berisi `document_id`. Setelah memperoleh flag, kembali ke tab deskripsi lalu kirim lewat **Kirim Flag**.
 
 Contoh request target:
 
@@ -22,13 +24,13 @@ GET /sqli-3?q=Login+berhasil HTTP/2
 Host: lks-web1-epens-projects.vercel.app
 ```
 
-Browser biasanya menambahkan header lain secara otomatis. Saat latihan, fokuskan perubahan pada path dan query parameter. SQLi, CMDi, dan LFI menampilkan halaman target dengan hasil pemrosesan server. IDOR menampilkan portal akademik berbentuk HTML dengan data record, tetapi request tetap GET seperti `/idor-1?id=1`; ubah nilai `id` langsung di Repeater untuk membandingkan record. HTTP/2 juga normal; kirim request dari HTTP history ke Repeater untuk diedit serta dikirim ulang.
+Request IDOR memakai bentuk berbeda pada tiap level: query `id`, header `X-Invoice-Id`, lalu JSON body `document_id`. Semua dapat diperiksa dan diubah melalui Burp Repeater. Request IDOR Level 2 dan 3 berasal dari pemuatan data AJAX pada portal, sehingga muncul sebagai request terpisah di HTTP history.
 
 ## Cara kerja backend
 
-Soal SQLi menjalankan query rentan pada engine SQLite sungguhan dengan tabel dan baris yang disiapkan untuk challenge. Database berada di memori pada instance fungsi Vercel dan dibuat ulang saat instance baru berjalan; layanan ini tidak menyimpan database permanen lintas instance. CMDi, LFI, dan IDOR memakai simulator terkontrol agar latihan tidak menjalankan perintah OS atau membaca file server. Input ping normal menghasilkan respons ping; keluaran command injection menampilkan hasil command di bawahnya. LFI membaca isi file virtual dan membuat directory listing saat path mengarah ke folder. Respons IDOR berupa halaman portal akademik yang menampilkan ID dokumen, pemilik, dan isi record agar peserta dapat membandingkan objek seperti pengguna portal. Form pencarian memakai method GET dan parameter `id`; karena itu request halaman langsung terlihat dan dapat diubah di Burp Repeater.
+Soal SQLi menjalankan query pada engine SQLite dengan tabel dan baris yang disiapkan untuk latihan. Database berada di memori instance fungsi Vercel dan tidak disimpan permanen lintas instance. CMDi, LFI, dan IDOR menggunakan simulator dengan data serta operasi yang dibatasi; input tidak menjalankan perintah OS sungguhan atau membaca file server. CMDi menampilkan keluaran dari shell simulator, sedangkan LFI menggunakan sistem file virtual dan menampilkan directory listing untuk direktori. Data IDOR merupakan record contoh yang disimpan di kode simulator, bukan database sekolah. Portal tetap mengirim request HTTP normal sehingga peserta dapat mempelajari pengujian query, header, dan JSON body di Burp.
 
-Halaman detail challenge terpisah dari target. Request target langsung menuju `/<slug>?<parameter>` dan mengembalikan respons aplikasi yang sesuai kategorinya. Tidak ada endpoint JSON latihan terpisah; peserta menguji request target langsung dengan Burp. Submit flag memakai POST terpisah dan hanya memberi status benar atau salah.
+Halaman deskripsi tantangan terpisah dari situs target. Sebagian target melakukan request AJAX ke endpoint record, sedangkan halaman detail menangani submit flag melalui POST. Endpoint API lama `/lab-api/*` tetap tidak digunakan.
 
 ## Acuan materi LKS Jatim
 
