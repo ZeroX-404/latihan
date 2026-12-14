@@ -1,85 +1,319 @@
 const { DatabaseSync } = require('node:sqlite');
 const path = require('node:path').posix;
-const F = k => {
-  const value = process.env[k];
+
+const F = key => {
+  const value = process.env[key];
   if (typeof value !== 'string' || value.trim() === '') {
-    throw new Error(`Missing required environment variable: ${k}`);
+    throw new Error('Missing required environment variable: ' + key);
   }
   return value;
 };
-const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-const form = (name, hint) => `<form><input name="${name}" placeholder="${hint}" size="40"><button>Kirim</button></form>`;
 
-const chall = {
-  // 1. SQL Injection (UNION)
-  kantin(q) {
-    const s = q.get('q') || '';
-    const db = new DatabaseSync(':memory:');
-    db.exec(`CREATE TABLE menu(nama TEXT, harga INT);
-      INSERT INTO menu VALUES('Rawon',15000),('Rujak Cingur',12000),('Es Dawet',5000);
-      CREATE TABLE brankas_bu_kantin(isi TEXT);`);
-    db.prepare('INSERT INTO brankas_bu_kantin VALUES(?)').run(F('FLAG_SQLI'));
-    let out;
-    try {
-      out = db.prepare(`SELECT nama, harga FROM menu WHERE nama LIKE '%${s}%'`).all()
-        .map(r => `<li>${esc(r.nama)} - ${esc(r.harga)}</li>`).join('');
-    } catch (e) { out = `<li>${esc(e.message)}</li>`; }
-    return `<h1>Kantin Online</h1>${form('q', 'cari menu')}<ul>${out}</ul>`;
-  },
-  // 2. Command injection (simulasi shell, spasi diblokir)
-  ping(q) {
-    const h = q.get('host') || '';
-    const fs = { 'index.js': '// bukan di sini', 'flag_9c1e.txt': F('FLAG_CMDI') };
-    let out = '';
-    if (/\s/.test(h)) out = 'Ditolak: spasi tidak boleh!';
-    else if (h) {
-      const [host, ...cmds] = h.split(/;|\|\||&&|\|/);
-      out = `PING ${host}: 1 packet transmitted, 1 received\n`;
-      for (const c of cmds) {
-        const [bin, ...args] = c.replace(/\$\{IFS\}|\$IFS(\$9)?/g, ' ').trim().split(/ +/);
-        if (bin === 'ls') out += Object.keys(fs).join('\n') + '\n';
-        else if (bin === 'id' || bin === 'whoami') out += 'www-data\n';
-        else if (bin === 'cat') out += args.map(a => fs[a.replace(/^\.\//, '')] || `cat: ${a}: No such file`).join('\n') + '\n';
-        else out += `sh: ${bin}: not found\n`;
-      }
-    }
-    return `<h1>Cek Server Lab</h1>${form('host', '127.0.0.1')}<pre>${esc(out)}</pre>`;
-  },
-  // 3. Directory traversal (filter sekali jalan)
-  mading(q) {
-    const file = q.get('file') || 'jadwal.txt';
-    const fs = {
-      '/var/www/pages/jadwal.txt': 'Senin: upacara. Jumat: pramuka.',
-      '/var/www/pages/info.txt': 'Mading digital SMK.',
-      '/etc/passwd': 'root:x:0:0:root:/root:/bin/sh\npanitia:x:1000:1000:simpan flag.txt di home:/home/panitia:/bin/sh',
-      '/home/panitia/flag.txt': F('FLAG_LFI'),
-    };
-    const target = path.join('/var/www/pages', file.replace(/\.\.\//g, ''));
-    return `<h1>Mading</h1><a href="?file=jadwal.txt">Jadwal</a> | <a href="?file=info.txt">Info</a><pre>${esc(fs[target] || 'File tidak ditemukan: ' + target)}</pre>`;
-  },
-  // 4. IDOR (id di-base64)
-  rapor(q) {
-    const data = {
-      1000: ['Wali Kelas', F('FLAG_IDOR')],
-      1006: ['Sari', 'Nilai: 88'], 1007: ['Kamu (siswa)', 'Nilai: 80'], 1008: ['Budi', 'Nilai: 75'],
-    };
-    const id = Buffer.from(q.get('id') || 'MTAwNw==', 'base64').toString();
-    const [nama, isi] = data[id] || ['-', 'Rapor tidak ada'];
-    return `<h1>E-Rapor</h1><a href="?id=MTAwNw==">Rapor saya</a><h3>${esc(nama)}</h3><p>${esc(isi)}</p>`;
-  },
+const esc = value => String(value).replace(/[&<>"']/g, char => '&#' + char.charCodeAt(0) + ';');
+const rowsText = rows => rows.length
+  ? rows.map(row => Object.values(row).map(value => String(value)).join('   |   ')).join('\n')
+  : 'Kueri berhasil dijalankan, tetapi belum ada hasil.';
+const result = (output, solved, note) => ({ output, solved: !!solved, note: note || '' });
+const field = (name, label, placeholder, value) =>
+  '<label class="field"><span>' + esc(label) + '</span><input name="' + esc(name) +
+  '" value="' + esc(value || '') + '" placeholder="' + esc(placeholder) +
+  '" autocomplete="off" spellcheck="false"></label>';
+
+function sqlQuery(envKey, setup, makeQuery, params) {
+  const flag = F(envKey);
+  const db = new DatabaseSync(':memory:');
+  try {
+    setup(db, flag);
+    const rows = db.prepare(makeQuery(params)).all();
+    const output = rowsText(rows);
+    return result(output, output.includes(flag), output.includes(flag) ? 'Flag ditemukan di hasil query.' : '');
+  } catch (error) {
+    return result('Database: ' + error.message, false);
+  } finally {
+    db.close();
+  }
+}
+
+function sql1(params) {
+  return sqlQuery('FLAG_SQLI', (db, flag) => {
+    db.exec("CREATE TABLE menu(nama TEXT, harga INT); INSERT INTO menu VALUES('Rawon',15000),('Rujak Cingur',12000),('Es Dawet',5000); CREATE TABLE brankas_bu_kantin(isi TEXT);");
+    db.prepare('INSERT INTO brankas_bu_kantin VALUES(?)').run(flag);
+  }, p => "SELECT nama, harga FROM menu WHERE nama LIKE '%" + (p.get('q') || '') + "%'", params);
+}
+
+function sql2(params) {
+  return sqlQuery('FLAG_SQLI_L2', (db, flag) => {
+    db.exec("CREATE TABLE rapor(id INTEGER, nama TEXT, kelas TEXT); INSERT INTO rapor VALUES(1006,'Sari','XI RPL'),(1007,'Kamu','XI RPL'),(1008,'Budi','XI TKJ'); CREATE TABLE catatan_khusus(ref TEXT, pemilik TEXT, isi TEXT);");
+    db.prepare('INSERT INTO catatan_khusus VALUES(?,?,?)').run('A-17', 'Panitia', flag);
+  }, p => 'SELECT id, nama, kelas FROM rapor WHERE id=' + (p.get('id') || '1007'), params);
+}
+
+function sql3(params) {
+  return sqlQuery('FLAG_SQLI_L3', (db, flag) => {
+    db.exec("CREATE TABLE audit_log(id INTEGER, event TEXT, actor TEXT, note TEXT); INSERT INTO audit_log VALUES(1,'Login berhasil','siswa','Portal aktif'),(2,'File diunduh','admin','Arsip diperbarui'); CREATE TABLE arsip_rahasia(id INTEGER, label TEXT, detail TEXT, key TEXT);");
+    db.prepare('INSERT INTO arsip_rahasia VALUES(?,?,?,?)').run(9001, 'Laporan internal', 'Cadangan evaluasi', flag);
+  }, p => "SELECT id, event, actor, note FROM audit_log WHERE event LIKE '%" + (p.get('q') || '') + "%'", params);
+}
+
+function virtualCommand(raw, files, allowed, substitution) {
+  const source = String(raw || '');
+  if (/\s/.test(source)) return result('Ditolak: spasi literal diblokir.', false);
+  const ifs = '$' + '{IFS}';
+  let command = source.replaceAll(ifs, ' ').replaceAll('$IFS$9', ' ');
+  if (substitution) {
+    const match = command.match(/\$\(([^)]*)\)/);
+    if (match) command = match[1];
+    else command = command.split(/&&|\|\|/).slice(1).join(' ');
+  } else {
+    command = command.split(/;|\|\||&&|\|/).slice(1).join(' ');
+  }
+  const parts = command.trim().split(/ +/).filter(Boolean);
+  const bin = (parts.shift() || '').toLowerCase();
+  const args = parts.map(part => part.replace(/^\.\//, ''));
+  if (!allowed.includes(bin)) return result('Ditolak: perintah tidak tersedia di simulator lab.', false);
+  if (bin === 'ls' || bin === 'find') {
+    const visible = Object.keys(files).filter(name => !name.startsWith('.'));
+    return result(visible.join('\n') || '(kosong)', false);
+  }
+  if (bin === 'id' || bin === 'whoami') return result('www-data', false);
+  const file = args.find(arg => Object.prototype.hasOwnProperty.call(files, arg));
+  if (!file) return result(bin + ': file tidak ditemukan. Cek nama file dan argumen.', false);
+  const contents = String(files[file]);
+  if (bin === 'base64') {
+    return result(Buffer.from(contents).toString('base64'), true, 'Isi file terbaca dalam Base64. Decode hasilnya untuk memperoleh flag.');
+  }
+  return result(contents, contents.includes('LKSJATIM{'), 'Isi file berhasil dibaca.');
+}
+
+function cmd1(params) {
+  const files = {
+    'index.js': 'Halaman lab.',
+    'catatan.txt': 'Spasi diblokir. Coba ekspansi shell.',
+    'flag_9c1e.txt': F('FLAG_CMDI')
+  };
+  return virtualCommand(params.get('host') || '', files, ['ls', 'cat', 'id', 'whoami'], false);
+}
+
+function cmd2(params) {
+  const input = params.get('host') || '';
+  if (input.includes(';') || /cat/i.test(input)) return result('Ditolak: operator atau nama perintah masuk daftar blokir.', false);
+  const files = {
+    'readme.txt': 'Backup otomatis tersimpan di arsip-17.log.',
+    'arsip-17.log': F('FLAG_CMDI_L2')
+  };
+  return virtualCommand(input, files, ['ls', 'head', 'more', 'id', 'whoami'], false);
+}
+
+function cmd3(params) {
+  const input = params.get('host') || '';
+  if (input.includes(';') || /cat|head/i.test(input)) return result('Ditolak: filter memblokir separator dan perintah tertentu.', false);
+  const files = {
+    'health.log': 'Probe lab berjalan normal.',
+    'snapshot.bin': F('FLAG_CMDI_L3')
+  };
+  return virtualCommand(input, files, ['base64', 'more', 'id', 'whoami'], true);
+}
+
+function lfi1(params) {
+  const file = params.get('file') || 'jadwal.txt';
+  const files = {
+    '/var/www/pages/jadwal.txt': 'Senin: upacara. Jumat: pramuka.',
+    '/var/www/pages/info.txt': 'Mading digital SMK.',
+    '/etc/passwd': 'root:x:0:0:root:/root:/bin/sh\npanitia:x:1000:1000:arsip ada di /home/panitia:/home/panitia:/bin/sh',
+    '/home/panitia/flag.txt': F('FLAG_LFI')
+  };
+  const filtered = file.replace(/\.\.\//g, '');
+  const target = path.normalize(path.join('/var/www/pages', filtered));
+  const output = files[target] || 'File tidak ditemukan: ' + target;
+  return result(output, output.includes(F('FLAG_LFI')));
+}
+
+function lfi2(params) {
+  const file = params.get('file') || 'pengumuman.txt';
+  const files = {
+    '/srv/site/pages/pengumuman.txt': 'Portal informasi sekolah.',
+    '/srv/site/pages/kontak.txt': 'Hubungi admin lab.',
+    '/srv/private/backup-l2.txt': F('FLAG_LFI_L2')
+  };
+  const filtered = file.replace(/\.\.\//g, '').replace(/\\/g, '/');
+  const target = path.normalize(path.join('/srv/site/pages', filtered));
+  const output = files[target] || 'File tidak ditemukan: ' + target;
+  return result(output, output.includes(F('FLAG_LFI_L2')));
+}
+
+function lfi3(params) {
+  const file = params.get('file') || 'beranda.txt';
+  const files = {
+    '/opt/portal/pages/beranda.txt': 'Portal arsip digital.',
+    '/opt/portal/pages/tentang.txt': 'Dokumen publik.',
+    '/opt/portal/private/flag-l3.txt': F('FLAG_LFI_L3')
+  };
+  const filtered = file.replace(/\.\.\//g, '');
+  let decoded;
+  try { decoded = decodeURIComponent(filtered); }
+  catch { return result('Encoding path tidak valid.', false); }
+  const target = path.normalize(path.join('/opt/portal/pages', decoded));
+  const output = files[target] || 'File tidak ditemukan: ' + target;
+  return result(output, output.includes(F('FLAG_LFI_L3')));
+}
+
+function idor1(params) {
+  const data = {
+    1000: ['Wali Kelas', F('FLAG_IDOR')],
+    1006: ['Sari', 'Nilai: 88'],
+    1007: ['Kamu (siswa)', 'Nilai: 80'],
+    1008: ['Budi', 'Nilai: 75']
+  };
+  const id = Buffer.from(params.get('id') || 'MTAwNw==', 'base64').toString();
+  const row = data[id] || ['-', 'Rapor tidak ada'];
+  return result(row[0] + '   |   ' + row[1], row[1] === F('FLAG_IDOR'));
+}
+
+function idor2(params) {
+  const invoices = {
+    'INV-26-2101': ['Milikmu', 'Tagihan kegiatan kelas: lunas.'],
+    'INV-26-2102': ['Arsip panitia', F('FLAG_IDOR_L2')],
+    'INV-26-2103': ['Budi', 'Tagihan kegiatan kelas: belum lunas.']
+  };
+  const ref = params.get('invoice') || 'INV-26-2101';
+  const row = invoices[ref] || ['-', 'Dokumen tidak ditemukan.'];
+  return result(row[0] + '   |   ' + row[1], row[1] === F('FLAG_IDOR_L2'));
+}
+
+function idor3(params) {
+  const docs = {
+    'kelas-a/nilai-saya': ['student-1007', 'Nilai rapor: 80.'],
+    'kelas-a/catatan-wali': ['teacher-9001', F('FLAG_IDOR_L3')],
+    'kelas-a/jadwal': ['public', 'Jadwal ujian tersedia.']
+  };
+  const doc = params.get('doc') || 'kelas-a/nilai-saya';
+  const row = docs[doc] || ['-', 'Dokumen tidak ditemukan.'];
+  return result('Pemilik: ' + row[0] + '\nIsi: ' + row[1], row[1] === F('FLAG_IDOR_L3'));
+}
+
+const challenges = [
+  { slug: 'sqli-1', env: 'FLAG_SQLI', level: 1, category: 'SQL Injection', title: 'Brankas Bu Kantin', points: 100, description: 'Fitur pencarian menu kantin tersambung langsung ke query database. Ada satu tabel yang seharusnya tidak ikut tampil.', objective: 'Temukan isi brankas dari hasil pencarian.', hint: 'SQLite menyimpan daftar tabel di sqlite_master. Perhatikan jumlah kolom hasil query.', fields: [{ name: 'q', label: 'Kata pencarian', placeholder: 'Cari nama menu…' }], run: sql1 },
+  { slug: 'sqli-2', env: 'FLAG_SQLI_L2', level: 2, category: 'SQL Injection', title: 'Rapor Beasiswa', points: 200, description: 'Portal rapor meminta nomor ID angka. Query laporan menyimpan tiga kolom, sedangkan catatan internal ikut memakai database yang sama.', objective: 'Baca catatan internal melalui parameter ID.', hint: 'Coba nilai ID numerik dulu. Lalu cari cara menggabungkan hasil tiga kolom; schema SQLite bisa membantu menemukan tabel.', fields: [{ name: 'id', label: 'ID rapor', placeholder: '1007' }], run: sql2 },
+  { slug: 'sqli-3', env: 'FLAG_SQLI_L3', level: 3, category: 'SQL Injection', title: 'Audit Log Panitia', points: 300, description: 'Pencarian audit menampilkan empat kolom. Arsip rahasia tidak muncul di tampilan biasa, tetapi database belum membatasi sumber data.', objective: 'Ekstrak kunci dari arsip tanpa mengubah data.', hint: 'Enumerasi schema lebih dulu. Pastikan UNION memiliki empat kolom dengan tipe yang bisa ditampilkan.', fields: [{ name: 'q', label: 'Kata pencarian event', placeholder: 'Login berhasil…' }], run: sql3 },
+  { slug: 'cmdi-1', env: 'FLAG_CMDI', level: 1, category: 'Command Injection', title: 'Cek Server Lab', points: 100, description: 'Tool ping menolak spasi literal, tetapi input host masih diteruskan ke simulator shell.', objective: 'Temukan file flag dan tampilkan isinya.', hint: 'Lihat cara shell memecah kata tanpa spasi literal. Simulator menerima ls dan cat.', fields: [{ name: 'host', label: 'Host', placeholder: '127.0.0.1' }], run: cmd1 },
+  { slug: 'cmdi-2', env: 'FLAG_CMDI_L2', level: 2, category: 'Command Injection', title: 'Arsip Backup', points: 200, description: 'Admin menambahkan filter separator dan memblokir nama satu perintah. File backup masih bisa diperiksa dengan utilitas lain.', objective: 'Baca arsip-17.log menggunakan perintah yang tersedia.', hint: 'Nama perintah yang diblokir bukan satu-satunya utilitas untuk membaca awal file. Rantai perintah masih diproses.', fields: [{ name: 'host', label: 'Host', placeholder: '127.0.0.1' }], run: cmd2 },
+  { slug: 'cmdi-3', env: 'FLAG_CMDI_L3', level: 3, category: 'Command Injection', title: 'Snapshot Monitor', points: 300, description: 'Filter menutup beberapa kata dan separator, tetapi ekspansi command substitution tetap berjalan.', objective: 'Baca snapshot.bin tanpa memakai cat atau head.', hint: 'Coba command substitution dan utilitas encoding yang umum tersedia di Linux.', fields: [{ name: 'host', label: 'Host', placeholder: '127.0.0.1' }], run: cmd3 },
+  { slug: 'lfi-1', env: 'FLAG_LFI', level: 1, category: 'LFI / Path Traversal', title: 'Mading Digital', points: 100, description: 'Mading membaca berkas berdasarkan parameter file. Filter path hanya melakukan satu kali penggantian.', objective: 'Baca file flag di luar folder halaman publik.', hint: 'Bandingkan input dan hasil setelah filter dijalankan sekali.', fields: [{ name: 'file', label: 'Nama file', placeholder: 'jadwal.txt' }], run: lfi1 },
+  { slug: 'lfi-2', env: 'FLAG_LFI_L2', level: 2, category: 'LFI / Path Traversal', title: 'Arsip Backup', points: 200, description: 'Portal lama mengubah backslash menjadi slash setelah melakukan pemeriksaan traversal.', objective: 'Keluar dari folder pages dan baca backup privat.', hint: 'Pemeriksaan hanya mencari bentuk ../. Perhatikan kapan normalisasi separator dilakukan.', fields: [{ name: 'file', label: 'Path file', placeholder: 'pengumuman.txt' }], run: lfi2 },
+  { slug: 'lfi-3', env: 'FLAG_LFI_L3', level: 3, category: 'LFI / Path Traversal', title: 'Portal Arsip', points: 300, description: 'Filter memeriksa path sebelum aplikasi melakukan decode kedua.', objective: 'Lewati urutan filter dan decoder untuk membuka arsip privat.', hint: 'URLSearchParams melakukan satu decode. Periksa apakah aplikasi melakukan decode lagi setelah filter.', fields: [{ name: 'file', label: 'Path file', placeholder: 'beranda.txt' }], run: lfi3 },
+  { slug: 'idor-1', env: 'FLAG_IDOR', level: 1, category: 'IDOR', title: 'E-Rapor', points: 100, description: 'Nomor rapor dikirim sebagai Base64. Encoding tidak membuktikan bahwa pengguna berhak melihat objek itu.', objective: 'Tampilkan rapor milik wali kelas.', hint: 'Decode nilai id dari tautan. Base64 hanya encoding, bukan enkripsi.', fields: [{ name: 'id', label: 'ID Base64', placeholder: 'MTAwNw==' }], run: idor1 },
+  { slug: 'idor-2', env: 'FLAG_IDOR_L2', level: 2, category: 'IDOR', title: 'Invoice Kegiatan', points: 200, description: 'Nomor invoice berurutan dan endpoint tidak memeriksa kepemilikan dokumen.', objective: 'Buka invoice yang berdekatan dengan milikmu.', hint: 'Bandingkan nomor invoice yang tampil dengan nomor di sekitarnya.', fields: [{ name: 'invoice', label: 'Nomor invoice', placeholder: 'INV-26-2101' }], run: idor2 },
+  { slug: 'idor-3', env: 'FLAG_IDOR_L3', level: 3, category: 'IDOR', title: 'Catatan Wali Kelas', points: 300, description: 'API menerima path dokumen bertingkat. Identitas pemilik dicatat, tetapi tidak dibandingkan dengan pengguna yang meminta file.', objective: 'Akses catatan wali kelas melalui referensi objek yang tepat.', hint: 'Ubah referensi dokumen pada path kelas-a dan lihat metadata pemiliknya.', fields: [{ name: 'doc', label: 'Referensi dokumen', placeholder: 'kelas-a/nilai-saya' }], run: idor3 }
+];
+
+const aliases = { kantin: 'sqli-1', ping: 'cmdi-1', mading: 'lfi-1', rapor: 'idor-1' };
+const levelTitles = { 1: 'Pemanasan', 2: 'Naik Level', 3: 'Expert' };
+const levelDescriptions = {
+  1: 'Kenali pola dasar dan temukan flag pertamamu.',
+  2: 'Lewati filter sederhana dan uji batas kepercayaan aplikasi.',
+  3: 'Rangkai beberapa petunjuk untuk menembus proteksi yang lebih ketat.'
 };
 
+const progressScript = '<script>(function(){try{var done=JSON.parse(localStorage.getItem("lks-web-solved")||"[]");document.querySelectorAll("[data-challenge]").forEach(function(card){if(done.indexOf(card.dataset.challenge)!==-1){card.classList.add("is-done");var badge=card.querySelector(".card-state");if(badge)badge.textContent="SELESAI";}});var count=document.getElementById("progress-count");if(count)count.textContent=done.length;}catch(e){}})();</script>';
+
+const style = '<style>' +
+':root{color-scheme:dark;--bg:#080d18;--panel:#111a2b;--panel2:#151f33;--line:#24324a;--muted:#91a1ba;--text:#edf4ff;--cyan:#5ee7f5;--violet:#9b8cff;--lime:#b8f36b;--orange:#ffbb6b}' +
+'*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 0%,rgba(68,103,255,.16),transparent 38%),radial-gradient(ellipse at 88% 8%,rgba(22,210,210,.1),transparent 28%),var(--bg);color:var(--text);font:15px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
+'body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.18;background-image:linear-gradient(rgba(129,157,201,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(129,157,201,.12) 1px,transparent 1px);background-size:42px 42px;mask-image:linear-gradient(to bottom,black,transparent 86%)}' +
+'a{color:inherit;text-decoration:none}.wrap{position:relative;max-width:1180px;margin:auto;padding:0 26px}.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(157,183,224,.13)}.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.04em}.brand-icon{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,#5ee7f5,#8c73ff);color:#07101c;font-weight:950;box-shadow:0 0 28px rgba(94,231,245,.23)}.brand small{display:block;font-size:10px;color:var(--muted);letter-spacing:.18em;font-weight:700}.nav-right{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:12px}.live-dot{width:7px;height:7px;border-radius:99px;background:var(--lime);box-shadow:0 0 12px var(--lime);display:inline-block;margin-right:7px}.pill{border:1px solid var(--line);border-radius:99px;padding:6px 11px;background:rgba(255,255,255,.025)}' +
+'.hero{display:grid;grid-template-columns:1.25fr .75fr;gap:38px;align-items:center;padding:62px 0 34px}.eyebrow{color:var(--cyan);font-size:11px;font-weight:850;letter-spacing:.2em;text-transform:uppercase}.hero h1{font-size:clamp(38px,6vw,68px);line-height:1.02;letter-spacing:-.055em;margin:16px 0 18px;max-width:740px}.hero h1 span{background:linear-gradient(100deg,#66e4ee,#a591ff 72%);color:transparent;background-clip:text}.hero-copy{color:#aebbd0;max-width:600px;font-size:16px}.hero-actions{display:flex;gap:12px;align-items:center;margin-top:26px;flex-wrap:wrap}.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:11px;padding:11px 16px;font-weight:800;font-size:13px;border:1px solid var(--line);background:var(--panel2);transition:.18s}.btn:hover{transform:translateY(-2px);border-color:#5b7399}.btn-primary{background:linear-gradient(105deg,#5bdbe9,#8c7df5);color:#08111c;border:0;box-shadow:0 8px 30px rgba(76,198,231,.19)}.terminal{border:1px solid #263750;border-radius:18px;background:linear-gradient(150deg,rgba(24,38,60,.96),rgba(11,17,30,.97));padding:18px;box-shadow:0 24px 70px rgba(0,0,0,.3);transform:rotate(1deg)}.terminal-head{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:11px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}.traffic{display:flex;gap:5px}.traffic i{width:7px;height:7px;border-radius:50%;background:#61728b}.terminal-line{font:12px/2.1 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cad6e8}.terminal-line b{color:var(--cyan);font-weight:700}.terminal-line .green{color:var(--lime)}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0 52px}.metric{padding:15px 18px;border:1px solid var(--line);border-radius:14px;background:rgba(14,22,37,.78)}.metric strong{display:block;font-size:22px;letter-spacing:-.03em}.metric span{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.12em}' +
+'.section-head{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:0 0 18px}.section-head h2{font-size:24px;line-height:1.2;margin:7px 0 0;letter-spacing:-.03em}.section-head p{margin:0;color:var(--muted);font-size:12px}.level-section{margin:0 0 44px}.level-top{display:flex;align-items:center;gap:12px;margin-bottom:14px}.level-number{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:rgba(94,231,245,.11);border:1px solid rgba(94,231,245,.24);color:var(--cyan);font-size:18px;font-weight:900}.level-meta h3{margin:0;font-size:18px}.level-meta p{margin:1px 0 0;color:var(--muted);font-size:12px}.level-points{margin-left:auto;color:#d8e5f7;font-size:11px;border:1px solid var(--line);padding:6px 10px;border-radius:99px}.challenge-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}.challenge-card{position:relative;min-height:188px;padding:17px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,rgba(20,31,50,.96),rgba(13,20,34,.94));transition:.2s;overflow:hidden}.challenge-card:before{content:"";position:absolute;top:0;left:0;width:100%;height:2px;background:linear-gradient(90deg,var(--cyan),transparent 80%);opacity:.65}.challenge-card:hover{transform:translateY(-3px);border-color:#4b6687;box-shadow:0 15px 36px rgba(0,0,0,.18)}.challenge-card.is-done{border-color:rgba(184,243,107,.55)}.challenge-card.is-done:before{background:var(--lime);opacity:1}.card-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:17px}.category-tag{font-size:9px;letter-spacing:.11em;text-transform:uppercase;color:#aab8cf;border:1px solid #2b3a54;border-radius:99px;padding:4px 7px}.card-state{font-size:9px;color:var(--cyan);font-weight:900;letter-spacing:.08em}.challenge-card h4{margin:0 0 6px;font-size:16px;line-height:1.3}.challenge-card p{margin:0;color:var(--muted);font-size:11px;line-height:1.5}.card-bottom{display:flex;justify-content:space-between;align-items:center;margin-top:18px;color:#91a1ba;font-size:10px}.arrow{color:var(--cyan);font-size:15px}.footer{margin-top:50px;padding:22px 0 34px;border-top:1px solid rgba(157,183,224,.13);display:flex;justify-content:space-between;color:#73839c;font-size:11px}' +
+'.crumb{padding:24px 0 10px;color:var(--muted);font-size:12px}.crumb a{color:var(--cyan)}.game-title{padding:17px 0 24px}.game-title h1{font-size:clamp(32px,5vw,48px);letter-spacing:-.045em;line-height:1.08;margin:8px 0}.game-title p{margin:0;color:#acbad0;max-width:760px}.game-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}.panel{border:1px solid var(--line);border-radius:17px;background:linear-gradient(150deg,rgba(18,28,46,.96),rgba(12,19,32,.97));padding:22px}.panel h2{margin:0 0 8px;font-size:18px}.panel-copy{color:var(--muted);margin:0 0 18px;font-size:13px}.objective{border:1px solid rgba(94,231,245,.23);background:rgba(94,231,245,.055);border-radius:12px;padding:13px 15px;margin:17px 0}.objective strong{display:block;color:var(--cyan);font-size:10px;letter-spacing:.13em;text-transform:uppercase}.objective span{display:block;margin-top:4px;font-size:13px}.fields{display:grid;gap:12px;margin-top:18px}.field span{display:block;color:#b9c8dd;font-size:11px;font-weight:750;margin-bottom:6px}.field input{width:100%;background:#090f1b;color:var(--text);border:1px solid #2b3a53;border-radius:10px;padding:12px 13px;outline:none;font:13px ui-monospace,SFMono-Regular,Consolas,monospace}.field input:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(94,231,245,.1)}.submit-row{display:flex;gap:10px;align-items:center;margin-top:14px}.submit-row small{color:var(--muted);font-size:10px}.result-box{margin-top:20px;border:1px solid var(--line);border-radius:12px;overflow:hidden}.result-head{padding:9px 13px;background:rgba(255,255,255,.03);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;color:#aebbd0;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}.result-head.success{color:var(--lime)}.result-body{padding:14px;background:#070c15;min-height:68px}.result-body pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#dbe8fa;font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace}.result-note{margin-top:11px;color:var(--lime);font-size:12px;font-weight:750}.hint{margin-top:15px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:#a8b7cc;font-size:12px}.hint summary{cursor:pointer;color:#e4edf9;font-weight:800}.hint p{margin:9px 0 0}.side-stack{display:grid;gap:13px}.side-card{border:1px solid var(--line);border-radius:15px;background:rgba(16,25,41,.85);padding:17px}.side-card h3{margin:0 0 12px;font-size:13px}.side-row{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px;padding:8px 0;border-bottom:1px solid rgba(145,161,186,.12)}.side-row:last-child{border:0}.side-row b{color:#e2ebf7;text-align:right}.level-badge{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:99px;border:1px solid rgba(155,140,255,.3);color:#c4bbff;background:rgba(155,140,255,.08);font-size:10px;font-weight:850;letter-spacing:.1em;text-transform:uppercase}.back-link{display:inline-flex;margin-top:5px;color:var(--cyan);font-size:12px;font-weight:800}.empty-output{color:#70819b;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}.not-found{text-align:center;padding:80px 0}.not-found h1{font-size:42px}.not-found p{color:var(--muted)}' +
+'@media(max-width:950px){.challenge-grid{grid-template-columns:repeat(2,1fr)}.hero{gap:24px}.game-layout{grid-template-columns:minmax(0,1fr) 250px}}@media(max-width:700px){.wrap{padding:0 17px}.nav{height:66px}.nav-right .pill{display:none}.hero{grid-template-columns:1fr;padding:42px 0 24px}.terminal{transform:none}.metrics{margin-bottom:40px}.game-layout{grid-template-columns:1fr}.side-stack{grid-template-columns:repeat(2,1fr)}.section-head{align-items:start;flex-direction:column}}@media(max-width:480px){.challenge-grid{grid-template-columns:1fr}.side-stack{grid-template-columns:1fr}.hero h1{font-size:41px}.metrics{gap:7px}.metric{padding:12px}.metric strong{font-size:18px}.level-points{font-size:9px}.submit-row{align-items:stretch;flex-direction:column}.submit-row .btn{width:100%}.footer{gap:10px;flex-direction:column}}' +
+'</style>';
+
+function shell(content, title) {
+  return '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080d18"><title>' +
+    esc(title || 'Cyber Lab LKS Jatim') + '</title>' + style + '</head><body><div class="wrap">' +
+    '<header class="nav"><a class="brand" href="/"><span class="brand-icon">C</span><span>CYBER LAB<small>LKS JATIM · WEB ARENA</small></span></a><div class="nav-right"><span><i class="live-dot"></i>LAB ONLINE</span><span class="pill">12 CHALLENGE</span></div></header>' +
+    content +
+    '<footer class="footer"><span>CYBER LAB · LATIHAN WEB EXPLOITATION</span><span>Belajar di lab, tulis proses, kumpulkan flag.</span></footer></div>' +
+    progressScript + '</body></html>';
+}
+
+function card(challenge) {
+  return '<a class="challenge-card" data-challenge="' + esc(challenge.slug) + '" href="/' + esc(challenge.slug) + '">' +
+    '<div class="card-top"><span class="category-tag">' + esc(challenge.category) + '</span><span class="card-state">BELUM</span></div>' +
+    '<h4>' + esc(challenge.title) + '</h4><p>' + esc(challenge.description) + '</p>' +
+    '<div class="card-bottom"><span>' + challenge.points + ' poin</span><span class="arrow">→</span></div></a>';
+}
+
+function home() {
+  const levelSections = [1, 2, 3].map(level => {
+    const set = challenges.filter(challenge => challenge.level === level);
+    return '<section class="level-section" id="level-' + level + '"><div class="level-top"><div class="level-number">0' + level +
+      '</div><div class="level-meta"><h3>Level ' + level + ' · ' + levelTitles[level] + '</h3><p>' +
+      esc(levelDescriptions[level]) + '</p></div><div class="level-points">4 SOAL · ' + (level * 100) + ' POIN / SOAL</div></div>' +
+      '<div class="challenge-grid">' + set.map(card).join('') + '</div></section>';
+  }).join('');
+  return shell(
+    '<main><section class="hero"><div><div class="eyebrow">LKS CYBER SECURITY · TRAINING MODE</div><h1>Pecahkan. Buktikan.<br><span>Ambil flag.</span></h1><p class="hero-copy">Arena latihan web exploitation bertingkat. Mulai dari pola dasar, tingkatkan teknik, lalu tuntaskan tantangan expert di empat kategori.</p><div class="hero-actions"><a class="btn btn-primary" href="#level-1">Mulai latihan <span>↗</span></a><span class="pill">Progress lokal: <b id="progress-count">0</b> / 12</span></div></div>' +
+    '<div class="terminal"><div class="terminal-head"><span class="traffic"><i></i><i></i><i></i></span><span>training-session.log</span><span>ONLINE</span></div><div class="terminal-line"><b>operator</b>@lks-lab:~$ ./start-training</div><div class="terminal-line">categories ........ <span class="green">04 ready</span></div><div class="terminal-line">levels ............. <span class="green">03 unlocked</span></div><div class="terminal-line">challenges ......... <span class="green">12 available</span></div><div class="terminal-line">mode ............... <span class="green">learn / exploit / writeup</span></div><div class="terminal-line"><b>operator</b>@lks-lab:~$ <span class="green">_</span></div></div></section>' +
+    '<section class="metrics"><div class="metric"><strong>04</strong><span>Kategori web</span></div><div class="metric"><strong>03</strong><span>Level progresif</span></div><div class="metric"><strong>12</strong><span>Total soal</span></div></section>' +
+    '<div class="section-head"><div><div class="eyebrow">PILIH MISI</div><h2>Jalur latihan</h2></div><p>Setiap level berisi empat tantangan. Flag untuk tiap soal berbeda.</p></div>' + levelSections + '</main>',
+    'Cyber Lab LKS Jatim — 12 Web Challenges'
+  );
+}
+
+function challengePage(challenge, params) {
+  const submitted = challenge.fields.some(item => params.has(item.name));
+  let output = null;
+  if (submitted) output = challenge.run(params);
+  const fieldHtml = challenge.fields.map(item => field(item.name, item.label, item.placeholder, params.get(item.name) || '')).join('');
+  const resultHtml = output
+    ? '<div class="result-box"><div class="result-head ' + (output.solved ? 'success' : '') + '"><span>' + (output.solved ? '✓ HASIL DITEMUKAN' : 'OUTPUT SERVER') + '</span><span>HTTP RESPONSE</span></div><div class="result-body"><pre>' + esc(output.output.slice(0, 8000)) + '</pre>' + (output.note ? '<div class="result-note">' + esc(output.note) + '</div>' : '') + '</div></div>'
+    : '<div class="result-box"><div class="result-head"><span>OUTPUT SERVER</span><span>MENUNGGU INPUT</span></div><div class="result-body"><div class="empty-output">Kirim payload untuk melihat respons aplikasi…</div></div></div>';
+  const solvedScript = output && output.solved
+    ? '<script>(function(){try{var id=' + JSON.stringify(challenge.slug) + ';var done=JSON.parse(localStorage.getItem("lks-web-solved")||"[]");if(done.indexOf(id)===-1)done.push(id);localStorage.setItem("lks-web-solved",JSON.stringify(done));}catch(e){}})();</script>'
+    : '';
+  const content = '<main><div class="crumb"><a href="/">← Semua tantangan</a>　/　Level ' + challenge.level + '　/　' + esc(challenge.category) + '</div>' +
+    '<section class="game-title"><span class="level-badge">LEVEL ' + challenge.level + ' · ' + levelTitles[challenge.level] + '</span><h1>' + esc(challenge.title) + '</h1><p>' + esc(challenge.description) + '</p></section>' +
+    '<div class="game-layout"><section class="panel"><h2>Briefing misi</h2><p class="panel-copy">Baca situasi, uji asumsi, lalu simpan langkah yang bisa diulang di writeup.</p><div class="objective"><strong>Target</strong><span>' + esc(challenge.objective) + '</span></div>' +
+    '<form method="GET" action="/' + esc(challenge.slug) + '"><div class="fields">' + fieldHtml + '</div><div class="submit-row"><button class="btn btn-primary" type="submit">Kirim payload <span>↗</span></button><small>Semua input diproses di simulator lab.</small></div></form>' +
+    resultHtml + '<details class="hint"><summary>Buka hint</summary><p>' + esc(challenge.hint) + '</p></details></section>' +
+    '<aside class="side-stack"><section class="side-card"><h3>Intel tantangan</h3><div class="side-row"><span>Kategori</span><b>' + esc(challenge.category) + '</b></div><div class="side-row"><span>Level</span><b>' + challenge.level + ' / 3</b></div><div class="side-row"><span>Nilai</span><b>' + challenge.points + ' poin</b></div><div class="side-row"><span>Status</span><b>' + (output && output.solved ? 'Flag ditemukan' : 'Belum selesai') + '</b></div></section>' +
+    '<section class="side-card"><h3>Aturan lab</h3><div class="side-row"><span>Scope</span><b>Simulator lokal</b></div><div class="side-row"><span>Flag</span><b>LKSJATIM{…}</b></div><div class="side-row"><span>Writeup</span><b>Catat tiap langkah</b></div></section>' +
+    '<section class="side-card"><h3>Jalur level</h3><div class="side-row"><span>Level 1</span><a href="/level-1"><b>Dasar →</b></a></div><div class="side-row"><span>Level 2</span><a href="/level-2"><b>Menengah →</b></a></div><div class="side-row"><span>Level 3</span><a href="/level-3"><b>Expert →</b></a></div></section></aside></div></main>';
+  return shell(content + solvedScript, challenge.title + ' — Cyber Lab');
+}
+
+function levelPage(level) {
+  const items = challenges.filter(challenge => challenge.level === level);
+  const next = level < 3 ? '<a class="btn btn-primary" href="/level-' + (level + 1) + '">Level berikutnya →</a>' : '';
+  const cards = items.map(card).join('');
+  return shell('<main><div class="crumb"><a href="/">← Semua tantangan</a>　/　Level ' + level + '</div><section class="game-title"><span class="level-badge">LEVEL ' + level + ' · ' + levelTitles[level] + '</span><h1>' + levelTitles[level] + '</h1><p>' + esc(levelDescriptions[level]) + ' Empat kategori, satu flag untuk setiap misi.</p></section><div class="challenge-grid">' + cards + '</div><div class="hero-actions"><a class="btn" href="/">Kembali ke dashboard</a>' + next + '</div></main>', 'Level ' + level + ' — Cyber Lab');
+}
+
+function notFound() {
+  return shell('<main class="not-found"><span class="eyebrow">404 · ROUTE NOT FOUND</span><h1>Halaman tidak ditemukan</h1><p>Pilih salah satu misi dari dashboard latihan.</p><a class="btn btn-primary" href="/">Kembali ke dashboard</a></main>', '404 — Cyber Lab');
+}
+
 module.exports = (req, res) => {
-  const u = new URL(req.url, 'http://x');
-  const p = (u.searchParams.get('p') ?? u.pathname.slice(1)).replace(/\/$/, '');
-  if (p.toLowerCase() === 'writeup_panitia.md') {
+  const url = new URL(req.url, 'http://localhost');
+  let page = (url.searchParams.get('p') ?? url.pathname.slice(1)).replace(/\/$/, '');
+  if (page.toLowerCase() === 'writeup_panitia.md') {
     res.statusCode = 404;
     res.setHeader('content-type', 'text/plain; charset=utf-8');
     res.setHeader('x-robots-tag', 'noindex, nofollow');
     return res.end('Not Found');
   }
-  const page = Object.hasOwn(chall, p) ? chall[p](u.searchParams)
-    : '<h1>Web Sesi 1</h1>' + Object.keys(chall).map(k => `<p><a href="/${k}">${k}</a></p>`).join('');
+  page = aliases[page] || page;
   res.setHeader('content-type', 'text/html; charset=utf-8');
-  res.end(`<!doctype html><meta name="viewport" content="width=device-width"><body style="font-family:monospace;max-width:640px;margin:2em auto;padding:0 1em">${page}`);
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('referrer-policy', 'no-referrer');
+  if (page === '' || page === 'index') return res.end(home());
+  const levelMatch = page.match(/^level-([123])$/);
+  if (levelMatch) return res.end(levelPage(Number(levelMatch[1])));
+  const challenge = challenges.find(item => item.slug === page);
+  if (!challenge) {
+    res.statusCode = 404;
+    return res.end(notFound());
+  }
+  return res.end(challengePage(challenge, url.searchParams));
 };
+

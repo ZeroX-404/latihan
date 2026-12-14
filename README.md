@@ -1,22 +1,29 @@
-# LKS Web Sesi 1
+# Cyber Lab LKS Jatim
 
-Four small, intentionally vulnerable web challenges for a local CTF training lab.
+Arena latihan web exploitation dengan **12 soal**: empat kategori, masing-masing punya Level 1 sampai 3. Tingkat kesulitan dan poin naik tiap level. Progress yang tampil di browser disimpan lokal di perangkat peserta.
 
-## Required environment variables
+## Kategori dan level
 
-Set these in the Vercel project before deploying. The application does not contain fallback flags.
+- SQL Injection: pencarian kantin, rapor, audit log
+- Command Injection: cek server, arsip backup, snapshot monitor
+- LFI / Path Traversal: mading, backup, portal arsip
+- IDOR: e-rapor, invoice, catatan wali kelas
 
-- `FLAG_SQLI`
-- `FLAG_CMDI`
-- `FLAG_LFI`
-- `FLAG_IDOR`
+Setiap soal memiliki flag berbeda. Empat nama lama tetap dipakai untuk Level 1; Level 2 dan 3 memakai akhiran `_L2` dan `_L3`.
 
-Use a different value for each variable. Redeploy after changing the variables so the new values are active.
+## Environment variables
+
+Isi setiap variabel dengan flag unik di Vercel. Jangan masukkan nilai flag ke GitHub.
+
+`FLAG_SQLI`, `FLAG_SQLI_L2`, `FLAG_SQLI_L3`  
+`FLAG_CMDI`, `FLAG_CMDI_L2`, `FLAG_CMDI_L3`  
+`FLAG_LFI`, `FLAG_LFI_L2`, `FLAG_LFI_L3`  
+`FLAG_IDOR`, `FLAG_IDOR_L2`, `FLAG_IDOR_L3`
+
+`.env.example` mencantumkan nama variabel untuk pengaturan lokal. Vercel harus di-deploy ulang setelah mengubah nilai env.
 
 ## Deployment
 
-Import this repository into Vercel or deploy it with the Vercel CLI. The project uses Node.js 24 and routes challenge paths through `api/index.js`.
+Project menggunakan Node.js 24 dan handler Vercel di `api/index.js`. Tantangan berjalan di simulator; input peserta tidak dieksekusi sebagai perintah OS. Dokumen Markdown dikecualikan dari deployment. File writeup panitia tidak ada di repo dan route `/WRITEUP_PANITIA.md` diblokir.
 
-The answer key `WRITEUP_PANITIA.md` is intentionally excluded from this repository and from Vercel deployments. The matching URL returns 404.
-
-Challenge statements and hints are in `SOAL_CTFd.md`.
+Pernyataan soal dan hint untuk CTFd ada di `SOAL_CTFd.md`.
