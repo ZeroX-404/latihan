@@ -13,23 +13,22 @@ Setiap soal memiliki flag berbeda. Empat nama lama tetap dipakai untuk Level 1; 
 
 ## Alur latihan dengan Burp Suite
 
-Setiap kartu membuka URL dengan parameter contoh, misalnya `/idor-1?id=1` atau `/lfi-1?file=jadwal.txt`. Buka soal melalui browser yang memakai Burp Proxy, kirim parameter contoh dari form, lalu pilih request `/lab-api/<nama-soal>` di **Proxy → HTTP history → Send to Repeater**. Ubah nilai query seperti `id`, `file`, atau `q`, kirim ulang, lalu bandingkan respons JSON. Halaman soal dan request API muncul sebagai dua entri berbeda.
+Klik kartu challenge untuk membuka halaman deskripsi seperti platform CTF. Tombol **Access Challenge** membuka target terpisah, misalnya `/idor-1?id=1` atau `/lfi-1?file=jadwal.txt`. Target ini memakai query parameter sungguhan di URL. Buka melalui browser yang memakai Burp Proxy, pilih request `GET /<slug>?<parameter>` di **Proxy → HTTP history → Send to Repeater**, lalu ubah nilainya dan bandingkan respons server. Setelah menemukan flag dari target, kembali ke halaman deskripsi dan kirim lewat **Submit Flag**.
 
-Contoh request API:
+Contoh request target:
 
 ```http
-GET /lab-api/sqli-3?q=Login+berhasil HTTP/2
+GET /sqli-3?q=Login+berhasil HTTP/2
 Host: lks-web1-epens-projects.vercel.app
-Accept: application/json
 ```
 
-Browser biasanya menambahkan header lain secara otomatis. Saat latihan, fokuskan perubahan pada path dan query parameter. HTTP/2 juga normal; editor Burp dapat menampilkan representasi pesan yang mudah dibaca dan request dapat dikirim ke Repeater untuk diedit serta dikirim ulang.
+Browser biasanya menambahkan header lain secara otomatis. Saat latihan, fokuskan perubahan pada path dan query parameter. SQLi, CMDi, dan LFI menampilkan halaman target dengan hasil pemrosesan server; IDOR mengembalikan JSON seperti API sekolah. HTTP/2 juga normal; kirim request dari HTTP history ke Repeater untuk diedit serta dikirim ulang.
 
 ## Cara kerja backend
 
-Soal SQLi menjalankan query rentan pada engine SQLite sungguhan dengan tabel dan baris yang disiapkan untuk challenge. Database berada di memori pada instance fungsi Vercel dan dibuat ulang saat instance baru berjalan; layanan ini tidak menyimpan database permanen lintas instance. CMDi, LFI, dan IDOR memakai simulator terkontrol agar latihan tidak menjalankan perintah OS atau membaca file server.
+Soal SQLi menjalankan query rentan pada engine SQLite sungguhan dengan tabel dan baris yang disiapkan untuk challenge. Database berada di memori pada instance fungsi Vercel dan dibuat ulang saat instance baru berjalan; layanan ini tidak menyimpan database permanen lintas instance. CMDi, LFI, dan IDOR memakai simulator terkontrol agar latihan tidak menjalankan perintah OS atau membaca file server. Input ping normal menghasilkan respons ping; keluaran command injection menampilkan hasil command di bawahnya. LFI membaca isi file virtual dan membuat directory listing saat path mengarah ke folder. Respons IDOR adalah JSON dengan ID, pemilik, dan data record agar peserta bisa membandingkan objek.
 
-Semua challenge dikirim melalui endpoint GET `/lab-api/<slug>` dan mengembalikan JSON berisi kategori, level, output, status flag, dan catatan respons. Endpoint ini dibuat agar request latihan mudah ditemukan di Burp dan dipindahkan ke Repeater.
+Halaman detail challenge terpisah dari target. Request target langsung menuju `/<slug>?<parameter>` dan mengembalikan respons aplikasi yang sesuai kategorinya. Tidak ada endpoint JSON latihan terpisah; peserta menguji request target langsung dengan Burp. Submit flag memakai POST terpisah dan hanya memberi status benar atau salah.
 
 ## Acuan materi LKS Jatim
 

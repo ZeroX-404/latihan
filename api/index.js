@@ -42,7 +42,7 @@ const esc = value => String(value).replace(/[&<>"']/g, char => '&#' + char.charC
 const rowsText = rows => rows.length
   ? rows.map(row => Object.values(row).map(value => String(value)).join('   |   ')).join('\n')
   : 'Kueri berhasil dijalankan, tetapi belum ada hasil.';
-const result = (output, solved, note) => ({ output, solved: !!solved, note: note || '' });
+const result = (output, solved, note, extra) => ({ output, solved: !!solved, note: note || '', ...(extra || {}) });
 const field = (name, label, placeholder, value) =>
   '<label class="field"><span>' + esc(label) + '</span><input name="' + esc(name) +
   '" value="' + esc(value || '') + '" placeholder="' + esc(placeholder) +
@@ -90,34 +90,66 @@ function sql3(params) {
   }, p => "SELECT id, event, actor, note FROM audit_log WHERE event LIKE '%" + (p.get('q') || '') + "%'", params);
 }
 
-function virtualCommand(raw, files, allowed, substitution) {
-  const source = String(raw || '');
-  if (/\s/.test(source)) return result('Ditolak: spasi literal diblokir.', false);
-  const ifs = '$' + '{IFS}';
-  let command = source.replaceAll(ifs, ' ').replaceAll('$IFS$9', ' ');
-  if (substitution) {
-    const match = command.match(/\$\(([^)]*)\)/);
-    if (match) command = match[1];
-    else command = command.split(/&&|\|\|/).slice(1).join(' ');
-  } else {
-    command = command.split(/;|\|\||&&|\|/).slice(1).join(' ');
+function pingHost(host) {
+  const target = String(host || '127.0.0.1').trim();
+  if (/^(127\.0\.0\.1|localhost|::1)$/.test(target)) {
+    return {
+      ok: true,
+      output: 'PING ' + target + ' (' + target + ') 56(84) bytes of data.\n64 bytes from ' + target + ': icmp_seq=1 ttl=64 time=0.1 ms\n--- ' + target + ' ping statistics ---\n1 packets transmitted, 1 received, 0% packet loss'
+    };
   }
-  const parts = command.trim().split(/ +/).filter(Boolean);
+  return { ok: false, output: 'ping: ' + target + ': Name or service not known' };
+}
+
+function executeVirtualCommand(command, files, allowed, flagFiles) {
+  const parts = String(command || '').trim().split(/ +/).filter(Boolean);
   const bin = (parts.shift() || '').toLowerCase();
   const args = parts.map(part => part.replace(/^\.\//, ''));
-  if (!allowed.includes(bin)) return result('Ditolak: perintah tidak tersedia di simulator lab.', false);
+  if (!allowed.includes(bin)) return result('sh: ' + (bin || 'command') + ': command not found', false);
   if (bin === 'ls' || bin === 'find') {
     const visible = Object.keys(files).filter(name => !name.startsWith('.'));
     return result(visible.join('\n') || '(kosong)', false);
   }
-  if (bin === 'id' || bin === 'whoami') return result('www-data', false);
+  if (bin === 'id') return result('uid=1000(www-data) gid=1000(www-data) groups=1000(www-data)', false);
+  if (bin === 'whoami') return result('www-data', false);
   const file = args.find(arg => Object.prototype.hasOwnProperty.call(files, arg));
-  if (!file) return result(bin + ': file tidak ditemukan. Cek nama file dan argumen.', false);
+  if (!file) return result(bin + ': cannot open file: No such file or directory', false);
   const contents = String(files[file]);
-  if (bin === 'base64') {
-    return result(Buffer.from(contents).toString('base64'), true, 'Isi file terbaca dalam Base64. Decode hasilnya untuk memperoleh flag.');
+  const isFlagFile = flagFiles.includes(file);
+  if (bin === 'base64') return result(Buffer.from(contents).toString('base64'), isFlagFile);
+  const visible = bin === 'head' ? contents.split(/\r?\n/).slice(0, 10).join('\n') : contents;
+  return result(visible, isFlagFile);
+}
+
+function virtualCommand(raw, files, allowed, substitution, flagFiles) {
+  const source = String(raw || '127.0.0.1');
+  if (/\s/.test(source)) return result('ping: invalid host argument (literal spaces are blocked by this endpoint)', false);
+  const ifs = '$' + '{IFS}';
+  const expanded = source.replaceAll(ifs, ' ').replaceAll('$IFS$9', ' ');
+
+  if (substitution) {
+    const match = expanded.match(/\$\(([^)]*)\)/);
+    if (match) {
+      const commandResult = executeVirtualCommand(match[1], files, allowed, flagFiles);
+      const host = expanded.replace(match[0], commandResult.output.trim()) || '127.0.0.1';
+      const response = pingHost(host);
+      return result(response.output, commandResult.solved, commandResult.note);
+    }
   }
-  return result(contents, contents.includes('LKSJATIM{'), 'Isi file berhasil dibaca.');
+
+  const operator = expanded.match(/;|\|\||&&|\|/);
+  if (!operator) return result(pingHost(expanded).output, false);
+
+  const index = operator.index;
+  const host = expanded.slice(0, index) || '127.0.0.1';
+  const response = pingHost(host);
+  const command = expanded.slice(index + operator[0].length);
+  const shouldRun = operator[0] === ';' || operator[0] === '|' ||
+    (operator[0] === '&&' && response.ok) || (operator[0] === '||' && !response.ok);
+  if (!shouldRun) return result(response.output, false);
+
+  const commandResult = executeVirtualCommand(command, files, allowed, flagFiles);
+  return result(response.output + '\n' + commandResult.output, commandResult.solved, commandResult.note);
 }
 
 function cmd1(params) {
@@ -126,7 +158,7 @@ function cmd1(params) {
     'catatan.txt': 'Spasi diblokir. Coba ekspansi shell.',
     'flag_9c1e.txt': F('FLAG_CMDI')
   };
-  return virtualCommand(params.get('host') || '', files, ['ls', 'cat', 'id', 'whoami'], false);
+  return virtualCommand(params.get('host') || '', files, ['ls', 'cat', 'id', 'whoami'], false, ['flag_9c1e.txt']);
 }
 
 function cmd2(params) {
@@ -136,7 +168,7 @@ function cmd2(params) {
     'readme.txt': 'Backup otomatis tersimpan di arsip-17.log.',
     'arsip-17.log': F('FLAG_CMDI_L2')
   };
-  return virtualCommand(input, files, ['ls', 'head', 'more', 'id', 'whoami'], false);
+  return virtualCommand(input, files, ['ls', 'head', 'more', 'id', 'whoami'], false, ['arsip-17.log']);
 }
 
 function cmd3(params) {
@@ -146,7 +178,33 @@ function cmd3(params) {
     'health.log': 'Probe lab berjalan normal.',
     'snapshot.bin': F('FLAG_CMDI_L3')
   };
-  return virtualCommand(input, files, ['base64', 'more', 'id', 'whoami'], true);
+  return virtualCommand(input, files, ['ls', 'base64', 'more', 'id', 'whoami'], true, ['snapshot.bin']);
+}
+
+function readVirtualFile(target, files) {
+  const normalized = path.normalize(target).replace(/\/+$/, '') || '/';
+  if (Object.prototype.hasOwnProperty.call(files, normalized)) return String(files[normalized]);
+
+  const prefix = normalized === '/' ? '/' : normalized + '/';
+  const entries = new Map();
+  for (const filePath of Object.keys(files)) {
+    if (!filePath.startsWith(prefix)) continue;
+    const relative = filePath.slice(prefix.length);
+    if (!relative) continue;
+    const parts = relative.split('/');
+    const isDirectory = parts.length > 1;
+    const name = parts[0] + (isDirectory ? '/' : '');
+    entries.set(name, isDirectory);
+  }
+
+  if (entries.size) {
+    const rows = [...entries.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, isDirectory]) =>
+      (isDirectory ? 'drwxr-xr-x' : '-rw-r--r--') + '  1 www-data www-data  ' + (isDirectory ? '4096' : '128') + '  ' + name
+    );
+    return 'Index of ' + prefix + '\n\nName                         Type         Size\n' + rows.join('\n');
+  }
+
+  return 'Warning: include(' + normalized + '): Failed to open stream: No such file or directory';
 }
 
 function lfi1(params) {
@@ -154,12 +212,14 @@ function lfi1(params) {
   const files = {
     '/var/www/pages/jadwal.txt': 'Senin: upacara. Jumat: pramuka.',
     '/var/www/pages/info.txt': 'Mading digital SMK.',
-    '/etc/passwd': 'root:x:0:0:root:/root:/bin/sh\npanitia:x:1000:1000:arsip ada di /home/panitia:/home/panitia:/bin/sh',
+    '/var/log/access.log': 'GET /mading HTTP/1.1 200\nGET /jadwal.txt HTTP/1.1 200',
+    '/etc/passwd': 'root:x:0:0:root:/root:/bin/sh\npanitia:x:1000:1000:Panitia Arsip:/home/panitia:/bin/sh',
+    '/home/panitia/profile.txt': 'Akun panitia menyimpan arsip pribadi di home directory.',
     '/home/panitia/flag.txt': F('FLAG_LFI')
   };
   const filtered = file.replace(/\.\.\//g, '');
   const target = path.normalize(path.join('/var/www/pages', filtered));
-  const output = files[target] || 'File tidak ditemukan: ' + target;
+  const output = readVirtualFile(target, files);
   return result(output, output.includes(F('FLAG_LFI')));
 }
 
@@ -172,7 +232,7 @@ function lfi2(params) {
   };
   const filtered = file.replace(/\.\.\//g, '').replace(/\\/g, '/');
   const target = path.normalize(path.join('/srv/site/pages', filtered));
-  const output = files[target] || 'File tidak ditemukan: ' + target;
+  const output = readVirtualFile(target, files);
   return result(output, output.includes(F('FLAG_LFI_L2')));
 }
 
@@ -186,9 +246,9 @@ function lfi3(params) {
   const filtered = file.replace(/\.\.\//g, '');
   let decoded;
   try { decoded = decodeURIComponent(filtered); }
-  catch { return result('Encoding path tidak valid.', false); }
+  catch { return result('400 Bad Request: malformed percent-encoding in file path.', false); }
   const target = path.normalize(path.join('/opt/portal/pages', decoded));
-  const output = files[target] || 'File tidak ditemukan: ' + target;
+  const output = readVirtualFile(target, files);
   return result(output, output.includes(F('FLAG_LFI_L3')));
 }
 
@@ -199,8 +259,9 @@ function idor1(params) {
     3: ['Budi', 'Nilai: 75']
   };
   const id = params.get('id') || '1';
-  const row = data[id] || ['-', 'Rapor tidak ada'];
-  return result(row[0] + '   |   ' + row[1], row[1] === F('FLAG_IDOR'));
+  if (!Object.prototype.hasOwnProperty.call(data, id)) return result('Rapor tidak ditemukan.', false, '', { record: null, requestedId: id });
+  const row = data[id];
+  return result('Rapor berhasil diambil.', row[1] === F('FLAG_IDOR'), '', { record: { id: Number(id), owner: row[0], rapor: row[1] } });
 }
 
 function idor2(params) {
@@ -210,8 +271,9 @@ function idor2(params) {
     2103: ['Budi', 'Tagihan kegiatan kelas: belum lunas.']
   };
   const ref = params.get('id') || '2101';
-  const row = invoices[ref] || ['-', 'Dokumen tidak ditemukan.'];
-  return result(row[0] + '   |   ' + row[1], row[1] === F('FLAG_IDOR_L2'));
+  if (!Object.prototype.hasOwnProperty.call(invoices, ref)) return result('Invoice tidak ditemukan.', false, '', { record: null, requestedId: ref });
+  const row = invoices[ref];
+  return result('Invoice berhasil diambil.', row[1] === F('FLAG_IDOR_L2'), '', { record: { id: Number(ref), owner: row[0], detail: row[1] } });
 }
 
 function idor3(params) {
@@ -221,23 +283,24 @@ function idor3(params) {
     9003: ['public', 'Jadwal ujian tersedia.']
   };
   const doc = params.get('id') || '9001';
-  const row = docs[doc] || ['-', 'Dokumen tidak ditemukan.'];
-  return result('Pemilik: ' + row[0] + '\nIsi: ' + row[1], row[1] === F('FLAG_IDOR_L3'));
+  if (!Object.prototype.hasOwnProperty.call(docs, doc)) return result('Dokumen tidak ditemukan.', false, '', { record: null, requestedId: doc });
+  const row = docs[doc];
+  return result('Dokumen berhasil diambil.', row[1] === F('FLAG_IDOR_L3'), '', { record: { id: Number(doc), owner: row[0], isi: row[1] } });
 }
 
 const challenges = [
-  { slug: 'sqli-1', env: 'FLAG_SQLI', level: 1, category: 'SQL Injection', title: 'Brankas Bu Kantin', points: 100, description: 'Fitur pencarian menu kantin tersambung langsung ke query database. Ada satu tabel yang seharusnya tidak ikut tampil.', objective: 'Temukan isi brankas dari hasil pencarian.', hint: 'SQLite menyimpan daftar tabel di sqlite_master. Perhatikan jumlah kolom hasil query.', fields: [{ name: 'q', label: 'Parameter pencarian: q', placeholder: 'Rawon' }], defaults: { q: 'Rawon' }, run: sql1 },
-  { slug: 'sqli-2', env: 'FLAG_SQLI_L2', level: 2, category: 'SQL Injection', title: 'Rapor Beasiswa', points: 200, description: 'Portal rapor meminta nomor ID angka. Query laporan menyimpan tiga kolom, sedangkan catatan internal ikut memakai database yang sama.', objective: 'Baca catatan internal melalui parameter ID.', hint: 'Coba nilai ID numerik dulu. Lalu cari cara menggabungkan hasil tiga kolom; schema SQLite bisa membantu menemukan tabel.', fields: [{ name: 'id', label: 'Parameter ID rapor: id', placeholder: '1007' }], defaults: { id: '1007' }, run: sql2 },
-  { slug: 'sqli-3', env: 'FLAG_SQLI_L3', level: 3, category: 'SQL Injection', title: 'Audit Log Panitia', points: 300, description: 'Pencarian audit menampilkan empat kolom. Arsip rahasia tidak muncul di tampilan biasa, tetapi database belum membatasi sumber data.', objective: 'Ekstrak kunci dari arsip tanpa mengubah data.', hint: 'Enumerasi schema lebih dulu. Pastikan UNION memiliki empat kolom dengan tipe yang bisa ditampilkan.', fields: [{ name: 'q', label: 'Parameter pencarian event: q', placeholder: 'Login berhasil' }], defaults: { q: 'Login berhasil' }, run: sql3 },
-  { slug: 'cmdi-1', env: 'FLAG_CMDI', level: 1, category: 'Command Injection', title: 'Cek Server Lab', points: 100, description: 'Tool ping menolak spasi literal, tetapi input host masih diteruskan ke simulator shell.', objective: 'Temukan file flag dan tampilkan isinya.', hint: 'Lihat cara shell memecah kata tanpa spasi literal. Simulator menerima ls dan cat.', fields: [{ name: 'host', label: 'Parameter host', placeholder: '127.0.0.1' }], defaults: { host: '127.0.0.1' }, run: cmd1 },
-  { slug: 'cmdi-2', env: 'FLAG_CMDI_L2', level: 2, category: 'Command Injection', title: 'Arsip Backup', points: 200, description: 'Admin menambahkan filter separator dan memblokir nama satu perintah. File backup masih bisa diperiksa dengan utilitas lain.', objective: 'Baca arsip-17.log menggunakan perintah yang tersedia.', hint: 'Nama perintah yang diblokir bukan satu-satunya utilitas untuk membaca awal file. Rantai perintah masih diproses.', fields: [{ name: 'host', label: 'Parameter host', placeholder: '127.0.0.1' }], defaults: { host: '127.0.0.1' }, run: cmd2 },
-  { slug: 'cmdi-3', env: 'FLAG_CMDI_L3', level: 3, category: 'Command Injection', title: 'Snapshot Monitor', points: 300, description: 'Filter menutup beberapa kata dan separator, tetapi ekspansi command substitution tetap berjalan.', objective: 'Baca snapshot.bin tanpa memakai cat atau head.', hint: 'Coba command substitution dan utilitas encoding yang umum tersedia di Linux.', fields: [{ name: 'host', label: 'Parameter host', placeholder: '127.0.0.1' }], defaults: { host: '127.0.0.1' }, run: cmd3 },
-  { slug: 'lfi-1', env: 'FLAG_LFI', level: 1, category: 'LFI / Path Traversal', title: 'Mading Digital', points: 100, description: 'Mading membaca berkas dari parameter file. Filter path hanya melakukan satu kali penggantian.', objective: 'Baca file flag di luar folder halaman publik.', hint: 'Bandingkan input dan hasil setelah filter dijalankan sekali.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'jadwal.txt' }], defaults: { file: 'jadwal.txt' }, run: lfi1 },
-  { slug: 'lfi-2', env: 'FLAG_LFI_L2', level: 2, category: 'LFI / Path Traversal', title: 'Arsip Backup', points: 200, description: 'Portal lama mengubah backslash menjadi slash setelah melakukan pemeriksaan traversal.', objective: 'Keluar dari folder pages dan baca backup privat.', hint: 'Pemeriksaan hanya mencari bentuk ../. Perhatikan kapan normalisasi separator dilakukan.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'pengumuman.txt' }], defaults: { file: 'pengumuman.txt' }, run: lfi2 },
-  { slug: 'lfi-3', env: 'FLAG_LFI_L3', level: 3, category: 'LFI / Path Traversal', title: 'Portal Arsip', points: 300, description: 'Filter memeriksa path sebelum aplikasi melakukan decode kedua.', objective: 'Lewati urutan filter dan decoder untuk membuka arsip privat.', hint: 'URLSearchParams melakukan satu decode. Periksa apakah aplikasi melakukan decode lagi setelah filter.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'beranda.txt' }], defaults: { file: 'beranda.txt' }, run: lfi3 },
-  { slug: 'idor-1', env: 'FLAG_IDOR', level: 1, category: 'IDOR', title: 'E-Rapor', points: 100, description: 'Permintaan rapor memakai parameter angka id. Aplikasi belum memeriksa apakah rapor itu milik akun yang meminta.', objective: 'Tampilkan rapor milik wali kelas.', hint: 'URL awal memakai id=1 untuk rapormu. Ubah nilai id melalui browser atau Repeater dan bandingkan objek yang dikembalikan.', fields: [{ name: 'id', label: 'Parameter ID rapor: id', placeholder: '1' }], defaults: { id: '1' }, run: idor1 },
-  { slug: 'idor-2', env: 'FLAG_IDOR_L2', level: 2, category: 'IDOR', title: 'Invoice Kegiatan', points: 200, description: 'Invoice kegiatan memakai parameter angka id dan endpoint tidak memeriksa kepemilikan dokumen.', objective: 'Buka invoice panitia yang berdekatan dengan invoice milikmu.', hint: 'URL awal memakai id=2101. Ubah angka id secara berurutan dan amati perubahan pemilik invoice.', fields: [{ name: 'id', label: 'Parameter ID invoice: id', placeholder: '2101' }], defaults: { id: '2101' }, run: idor2 },
-  { slug: 'idor-3', env: 'FLAG_IDOR_L3', level: 3, category: 'IDOR', title: 'Catatan Wali Kelas', points: 300, description: 'API menerima parameter id dokumen. Identitas pemilik dicatat, tetapi tidak dibandingkan dengan pengguna yang meminta file.', objective: 'Akses catatan wali kelas melalui ID objek yang tepat.', hint: 'URL awal memakai id=9001. Ubah parameter id dan periksa metadata pemilik dokumen.', fields: [{ name: 'id', label: 'Parameter ID dokumen: id', placeholder: '9001' }], defaults: { id: '9001' }, run: idor3 }
+  { slug: 'sqli-1', env: 'FLAG_SQLI', level: 1, category: 'SQL Injection', title: 'Brankas Bu Kantin', points: 100, description: 'Kantin sekolah baru memindahkan menunya ke katalog digital. Siswa bisa mencari makanan dan melihat harga yang tersedia.', objective: 'Temukan isi brankas yang tidak tampil di katalog biasa.', hint: 'Periksa jumlah kolom yang ditampilkan. Metadata tabel SQLite tersimpan di sqlite_master.', fields: [{ name: 'q', label: 'Parameter pencarian: q', placeholder: 'Rawon' }], defaults: { q: 'Rawon' }, run: sql1 },
+  { slug: 'sqli-2', env: 'FLAG_SQLI_L2', level: 2, category: 'SQL Injection', title: 'Rapor Beasiswa', points: 200, description: 'Portal beasiswa sekolah menampilkan data pendaftar berdasarkan nomor rapor. Panitia menyimpan satu catatan tambahan untuk proses seleksi.', objective: 'Temukan catatan internal yang berkaitan dengan proses beasiswa.', hint: 'Amati bentuk record awal, lalu bandingkan hasil ketika query menampilkan beberapa record.', fields: [{ name: 'id', label: 'Parameter ID rapor: id', placeholder: '1007' }], defaults: { id: '1007' }, run: sql2 },
+  { slug: 'sqli-3', env: 'FLAG_SQLI_L3', level: 3, category: 'SQL Injection', title: 'Audit Log Panitia', points: 300, description: 'Panel audit menyimpan aktivitas portal untuk diperiksa panitia. Ada satu arsip evaluasi yang tidak muncul dalam pencarian harian.', objective: 'Temukan kunci yang tersimpan bersama arsip evaluasi.', hint: 'Periksa definisi tabel database. Pencarian audit menampilkan empat kolom.', fields: [{ name: 'q', label: 'Parameter pencarian event: q', placeholder: 'Login berhasil' }], defaults: { q: 'Login berhasil' }, run: sql3 },
+  { slug: 'cmdi-1', env: 'FLAG_CMDI', level: 1, category: 'Command Injection', title: 'Cek Server Lab', points: 100, description: 'Teknisi sekolah menyediakan panel kecil untuk memeriksa apakah host di jaringan lab merespons.', objective: 'Temukan file catatan yang tersimpan pada mesin layanan.', hint: 'Bandingkan respons host valid dengan host yang tidak dikenal. Perhatikan karakter pemisah dan spasi.', fields: [{ name: 'host', label: 'Parameter host', placeholder: '127.0.0.1' }], defaults: { host: '127.0.0.1' }, run: cmd1 },
+  { slug: 'cmdi-2', env: 'FLAG_CMDI_L2', level: 2, category: 'Command Injection', title: 'Arsip Backup', points: 200, description: 'Server arsip sekolah menjalankan pemeriksaan jaringan. Teknisi biasa membaca catatan backup melalui utilitas terminal.', objective: 'Temukan isi arsip backup yang dirujuk catatan server.', hint: 'Perhatikan kapan output setelah host dijalankan. Ada lebih dari satu utilitas untuk membaca file.', fields: [{ name: 'host', label: 'Parameter host', placeholder: '127.0.0.1' }], defaults: { host: '127.0.0.1' }, run: cmd2 },
+  { slug: 'cmdi-3', env: 'FLAG_CMDI_L3', level: 3, category: 'Command Injection', title: 'Snapshot Monitor', points: 300, description: 'Monitor layanan membuat snapshot diagnostik ketika pemeriksaan kesehatan berjalan. File itu disimpan dalam format yang tidak langsung terbaca.', objective: 'Pulihkan isi snapshot diagnostik.', hint: 'Pelajari perbedaan `&&` dan `||`, lalu perhatikan substitusi dan encoding teks.', fields: [{ name: 'host', label: 'Parameter host', placeholder: '127.0.0.1' }], defaults: { host: '127.0.0.1' }, run: cmd3 },
+  { slug: 'lfi-1', env: 'FLAG_LFI', level: 1, category: 'LFI / Path Traversal', title: 'Mading Digital', points: 100, description: 'Mading sekolah menampilkan jadwal dan informasi kegiatan yang tersimpan sebagai berkas pada server.', objective: 'Temukan berkas internal dari layanan mading.', hint: 'Respons server dapat menunjukkan daftar isi ketika parameter menunjuk direktori.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'jadwal.txt' }], defaults: { file: 'jadwal.txt' }, run: lfi1 },
+  { slug: 'lfi-2', env: 'FLAG_LFI_L2', level: 2, category: 'LFI / Path Traversal', title: 'Arsip Backup', points: 200, description: 'Portal informasi lama menampilkan pengumuman dan kontak dari file server. Beberapa arsip masih tersimpan di mesin yang sama.', objective: 'Baca salah satu arsip yang tidak ditautkan di portal.', hint: 'Lihat isi respons untuk parent directory dan perhatikan bagaimana separator path diproses.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'pengumuman.txt' }], defaults: { file: 'pengumuman.txt' }, run: lfi2 },
+  { slug: 'lfi-3', env: 'FLAG_LFI_L3', level: 3, category: 'LFI / Path Traversal', title: 'Portal Arsip', points: 300, description: 'Portal dokumen menampilkan halaman publik sekolah. Arsip lama tetap ada di server walau tautannya sudah dihapus.', objective: 'Temukan isi arsip dari struktur direktori portal.', hint: 'Bandingkan tampilan parameter di Repeater dengan tahap decode yang dilakukan aplikasi.', fields: [{ name: 'file', label: 'Parameter file', placeholder: 'beranda.txt' }], defaults: { file: 'beranda.txt' }, run: lfi3 },
+  { slug: 'idor-1', env: 'FLAG_IDOR', level: 1, category: 'IDOR', title: 'E-Rapor', points: 100, description: 'Portal sekolah menyediakan halaman rapor pribadi. Petugas wali kelas menggunakan sistem yang sama untuk melihat data kelas.', objective: 'Buka record rapor yang tidak muncul pada akun siswa.', hint: 'Bandingkan objek yang dikembalikan saat nilai ID pada request berubah.', fields: [{ name: 'id', label: 'Parameter ID rapor: id', placeholder: '1' }], defaults: { id: '1' }, run: idor1 },
+  { slug: 'idor-2', env: 'FLAG_IDOR_L2', level: 2, category: 'IDOR', title: 'Invoice Kegiatan', points: 200, description: 'Panitia kegiatan sekolah menerbitkan invoice digital untuk peserta dan menyimpan salinan arsip di sistem yang sama.', objective: 'Periksa record invoice selain milik akunmu.', hint: 'Perhatikan pola ID dan pemilik pada objek invoice yang dikembalikan.', fields: [{ name: 'id', label: 'Parameter ID invoice: id', placeholder: '2101' }], defaults: { id: '2101' }, run: idor2 },
+  { slug: 'idor-3', env: 'FLAG_IDOR_L3', level: 3, category: 'IDOR', title: 'Catatan Wali Kelas', points: 300, description: 'API sekolah menyimpan dokumen rapor siswa dan catatan pendampingan wali kelas sebagai record terpisah.', objective: 'Buka record catatan yang bukan milik akun yang sedang digunakan.', hint: 'Ubah ID di Repeater dan bandingkan metadata pemilik record.', fields: [{ name: 'id', label: 'Parameter ID dokumen: id', placeholder: '9001' }], defaults: { id: '9001' }, run: idor3 }
 ];
 
 const aliases = { kantin: 'sqli-1', ping: 'cmdi-1', mading: 'lfi-1', rapor: 'idor-1' };
@@ -259,6 +322,7 @@ const style = '<style>' +
 '.section-head{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:0 0 18px}.section-head h2{font-size:24px;line-height:1.2;margin:7px 0 0;letter-spacing:-.03em}.section-head p{margin:0;color:var(--muted);font-size:12px}.level-section{margin:0 0 44px}.level-top{display:flex;align-items:center;gap:12px;margin-bottom:14px}.level-number{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:rgba(94,231,245,.11);border:1px solid rgba(94,231,245,.24);color:var(--cyan);font-size:18px;font-weight:900}.level-meta h3{margin:0;font-size:18px}.level-meta p{margin:1px 0 0;color:var(--muted);font-size:12px}.level-points{margin-left:auto;color:#d8e5f7;font-size:11px;border:1px solid var(--line);padding:6px 10px;border-radius:99px}.challenge-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}.challenge-card{position:relative;min-height:188px;padding:17px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,rgba(20,31,50,.96),rgba(13,20,34,.94));transition:.2s;overflow:hidden}.challenge-card:before{content:"";position:absolute;top:0;left:0;width:100%;height:2px;background:linear-gradient(90deg,var(--cyan),transparent 80%);opacity:.65}.challenge-card:hover{transform:translateY(-3px);border-color:#4b6687;box-shadow:0 15px 36px rgba(0,0,0,.18)}.challenge-card.is-done{border-color:rgba(184,243,107,.55)}.challenge-card.is-done:before{background:var(--lime);opacity:1}.card-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:17px}.category-tag{font-size:9px;letter-spacing:.11em;text-transform:uppercase;color:#aab8cf;border:1px solid #2b3a54;border-radius:99px;padding:4px 7px}.card-state{font-size:9px;color:var(--cyan);font-weight:900;letter-spacing:.08em}.challenge-card h4{margin:0 0 6px;font-size:16px;line-height:1.3}.challenge-card p{margin:0;color:var(--muted);font-size:11px;line-height:1.5}.card-bottom{display:flex;justify-content:space-between;align-items:center;margin-top:18px;color:#91a1ba;font-size:10px}.arrow{color:var(--cyan);font-size:15px}.footer{margin-top:50px;padding:22px 0 34px;border-top:1px solid rgba(157,183,224,.13);display:flex;justify-content:space-between;color:#73839c;font-size:11px}' +
 '.crumb{padding:24px 0 10px;color:var(--muted);font-size:12px}.crumb a{color:var(--cyan)}.game-title{padding:17px 0 24px}.game-title h1{font-size:clamp(32px,5vw,48px);letter-spacing:-.045em;line-height:1.08;margin:8px 0}.game-title p{margin:0;color:#acbad0;max-width:760px}.game-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}.panel{border:1px solid var(--line);border-radius:17px;background:linear-gradient(150deg,rgba(18,28,46,.96),rgba(12,19,32,.97));padding:22px}.panel h2{margin:0 0 8px;font-size:18px}.panel-copy{color:var(--muted);margin:0 0 18px;font-size:13px}.objective{border:1px solid rgba(94,231,245,.23);background:rgba(94,231,245,.055);border-radius:12px;padding:13px 15px;margin:17px 0}.objective strong{display:block;color:var(--cyan);font-size:10px;letter-spacing:.13em;text-transform:uppercase}.objective span{display:block;margin-top:4px;font-size:13px}.fields{display:grid;gap:12px;margin-top:18px}.field span{display:block;color:#b9c8dd;font-size:11px;font-weight:750;margin-bottom:6px}.field input{width:100%;background:#090f1b;color:var(--text);border:1px solid #2b3a53;border-radius:10px;padding:12px 13px;outline:none;font:13px ui-monospace,SFMono-Regular,Consolas,monospace}.field input:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(94,231,245,.1)}.submit-row{display:flex;gap:10px;align-items:center;margin-top:14px}.submit-row small{color:var(--muted);font-size:10px}.result-box{margin-top:20px;border:1px solid var(--line);border-radius:12px;overflow:hidden}.result-head{padding:9px 13px;background:rgba(255,255,255,.03);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;color:#aebbd0;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}.result-head.success{color:var(--lime)}.result-body{padding:14px;background:#070c15;min-height:68px}.result-body pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#dbe8fa;font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace}.result-note{margin-top:11px;color:var(--lime);font-size:12px;font-weight:750}.hint{margin-top:15px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:#a8b7cc;font-size:12px}.hint summary{cursor:pointer;color:#e4edf9;font-weight:800}.hint p{margin:9px 0 0}.side-stack{display:grid;gap:13px}.side-card{border:1px solid var(--line);border-radius:15px;background:rgba(16,25,41,.85);padding:17px}.side-card h3{margin:0 0 12px;font-size:13px}.side-row{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:11px;padding:8px 0;border-bottom:1px solid rgba(145,161,186,.12)}.side-row:last-child{border:0}.side-row b{color:#e2ebf7;text-align:right}.level-badge{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:99px;border:1px solid rgba(155,140,255,.3);color:#c4bbff;background:rgba(155,140,255,.08);font-size:10px;font-weight:850;letter-spacing:.1em;text-transform:uppercase}.back-link{display:inline-flex;margin-top:5px;color:var(--cyan);font-size:12px;font-weight:800}.empty-output{color:#70819b;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}.not-found{text-align:center;padding:80px 0}.not-found h1{font-size:42px}.not-found p{color:var(--muted)}' +
 '@media(max-width:950px){.challenge-grid{grid-template-columns:repeat(2,1fr)}.hero{gap:24px}.game-layout{grid-template-columns:minmax(0,1fr) 250px}}@media(max-width:700px){.wrap{padding:0 17px}.nav{height:66px}.nav-right .pill{display:none}.hero{grid-template-columns:1fr;padding:42px 0 24px}.terminal{transform:none}.metrics{margin-bottom:40px}.game-layout{grid-template-columns:1fr}.side-stack{grid-template-columns:repeat(2,1fr)}.section-head{align-items:start;flex-direction:column}}@media(max-width:480px){.challenge-grid{grid-template-columns:1fr}.side-stack{grid-template-columns:1fr}.hero h1{font-size:41px}.metrics{gap:7px}.metric{padding:12px}.metric strong{font-size:18px}.level-points{font-size:9px}.submit-row{align-items:stretch;flex-direction:column}.submit-row .btn{width:100%}.footer{gap:10px;flex-direction:column}}' +
+'.ctf-detail{max-width:820px;margin:0 auto 44px}.detail-head,.detail-section{border:1px solid var(--line);border-radius:16px;background:rgba(24,34,52,.88);padding:24px;margin:16px 0}.detail-category{color:#aab8cf;text-transform:lowercase;font-size:13px}.detail-head h1{font:700 clamp(30px,5vw,40px)/1.15 Georgia,serif;margin:4px 0 14px}.detail-meta{display:flex;align-items:center;gap:18px;flex-wrap:wrap;color:#b2c0d4;font-size:13px}.difficulty{border-radius:99px;padding:3px 12px;border:1px solid rgba(88,224,158,.3);background:rgba(30,185,115,.12);color:#56e09b}.difficulty.medium{color:#f6cf70;background:rgba(246,207,112,.1);border-color:rgba(246,207,112,.3)}.difficulty.hard{color:#ff9a9a;background:rgba(255,90,90,.1);border-color:rgba(255,90,90,.3)}.detail-section h2{font:700 20px/1.3 Georgia,serif;margin:0 0 12px}.detail-description{color:#c5d0df;white-space:pre-line}.access-link{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 17px;border:1px solid rgba(76,220,151,.3);border-radius:10px;background:rgba(33,190,120,.1);color:#58e49c;overflow-wrap:anywhere}.access-link:hover{background:rgba(33,190,120,.17)}.access-instructions{color:var(--muted);font-size:12px;margin:12px 0 0}.submit-flag{display:flex;gap:10px}.submit-flag input{flex:1;min-width:0;background:#101827;border:1px solid #2b3a53;border-radius:9px;padding:13px 15px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Consolas,monospace}.submit-flag input:focus{outline:2px solid rgba(94,231,245,.35);border-color:var(--cyan)}.submit-flag .btn{background:#dc2626;color:white;border:0;border-radius:9px;min-width:104px}.submit-status{min-height:24px;margin:10px 0 0;font-size:13px;color:var(--muted)}.submit-status.ok{color:var(--lime)}.submit-status.bad{color:#ff9a9a}.optional-hint{margin-top:14px}.target-main{max-width:1000px;margin:22px auto 44px}.target-banner{border-bottom:1px solid rgba(157,183,224,.14);padding:20px 0;margin-bottom:28px}.target-banner .eyebrow{font-size:10px}.target-banner h1{margin:6px 0;font-size:clamp(27px,4vw,38px);line-height:1.2}.target-banner p{color:var(--muted);margin:0}.target-panel{border:1px solid var(--line);border-radius:13px;background:rgba(17,26,43,.88);padding:20px;margin:14px 0}.target-panel h2{margin:0 0 14px;font-size:18px}.target-form{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.target-form .field{flex:1;min-width:200px}.target-response{margin-top:18px;border:1px solid var(--line);border-radius:10px;overflow:hidden}.target-response-head{padding:9px 13px;background:rgba(255,255,255,.035);border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.1em;color:#aebbd0;text-transform:uppercase}.target-response pre{margin:0;padding:16px;background:#080d18;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;color:#dbe8fa;min-height:70px}.target-table{width:100%;border-collapse:collapse;font-size:13px}.target-table th,.target-table td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.target-table th{color:#aab8cf;background:rgba(255,255,255,.035)}.target-table tr:last-child td{border-bottom:0}.target-back{display:inline-flex;margin:4px 0 18px;color:var(--cyan);font-size:13px}.target-json{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;color:#dbe8fa}.target-error{border-left:3px solid #f59e0b;color:#ffd58e;padding:13px 15px;background:rgba(245,158,11,.07);font:13px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}@media(max-width:520px){.detail-head,.detail-section{padding:18px}.detail-meta{gap:10px}.submit-flag{flex-direction:column}.submit-flag .btn{width:100%}.target-form{align-items:stretch;flex-direction:column}.target-form .btn{width:100%}.target-panel{padding:16px}}' +
 '</style>';
 
 function shell(content, title) {
@@ -271,7 +335,7 @@ function shell(content, title) {
 }
 
 function card(challenge) {
-  return '<a class="challenge-card" data-challenge="' + esc(challenge.slug) + '" href="/' + esc(challenge.slug) + '?' + esc(new URLSearchParams(challenge.defaults).toString()) + '">' +
+  return '<a class="challenge-card" data-challenge="' + esc(challenge.slug) + '" href="/challenge/' + esc(challenge.slug) + '">' +
     '<div class="card-top"><span class="category-tag">' + esc(challenge.category) + '</span><span class="card-state">BELUM</span></div>' +
     '<h4>' + esc(challenge.title) + '</h4><p>' + esc(challenge.description) + '</p>' +
     '<div class="card-bottom"><span>' + challenge.points + ' poin</span><span class="arrow">→</span></div></a>';
@@ -294,19 +358,82 @@ function home() {
   );
 }
 
-function challengePage(challenge, params) {
-  const fieldHtml = challenge.fields.map(item => field(item.name, item.label, item.placeholder, params.has(item.name) ? params.get(item.name) : challenge.defaults[item.name])).join('');
-  const resultHtml = '<div class="result-box"><div id="result-head" class="result-head"><span id="result-label">OUTPUT SERVER</span><span>JSON RESPONSE</span></div><div class="result-body"><pre id="result-content" class="empty-output">Kirim payload untuk melihat respons API…</pre></div></div>';
-  const labScript = '<script>(function(){var form=document.getElementById("lab-form");var button=form.querySelector("button[type=submit]");var output=document.getElementById("result-content");var head=document.getElementById("result-head");var label=document.getElementById("result-label");var status=document.getElementById("challenge-status");form.addEventListener("submit",async function(event){event.preventDefault();var original=button.innerHTML;button.disabled=true;button.textContent="Mengirim…";try{var target=new URL(form.action,window.location.href);target.search=new URLSearchParams(new FormData(form)).toString();var response=await fetch(target,{method:"GET",headers:{Accept:"application/json"}});var data=await response.json();output.classList.remove("empty-output");output.textContent=JSON.stringify(data,null,2);var solved=!!data.solved;head.classList.toggle("success",solved);label.textContent=solved?"✓ FLAG DITEMUKAN":"OUTPUT SERVER";if(status)status.textContent=solved?"Flag ditemukan":"Belum selesai";if(solved){try{var id=' + JSON.stringify(challenge.slug) + ';var done=JSON.parse(localStorage.getItem("lks-web-solved")||"[]");if(done.indexOf(id)===-1)done.push(id);localStorage.setItem("lks-web-solved",JSON.stringify(done));}catch(ignore){}}}catch(error){output.classList.remove("empty-output");output.textContent=JSON.stringify({error:"Tidak dapat membaca respons API."},null,2);label.textContent="REQUEST GAGAL";head.classList.remove("success");}finally{button.disabled=false;button.innerHTML=original;}});})();</script>';
-  const content = '<main><div class="crumb"><a href="/">← Semua tantangan</a>　/　Level ' + challenge.level + '　/　' + esc(challenge.category) + '</div>' +
-    '<section class="game-title"><span class="level-badge">LEVEL ' + challenge.level + ' · ' + levelTitles[challenge.level] + '</span><h1>' + esc(challenge.title) + '</h1><p>' + esc(challenge.description) + '</p></section>' +
-    '<div class="game-layout"><section class="panel"><h2>Briefing misi</h2><p class="panel-copy">Baca situasi, uji asumsi, lalu simpan langkah yang bisa diulang di writeup.</p><div class="objective"><strong>Target</strong><span>' + esc(challenge.objective) + '</span></div>' +
-    '<form id="lab-form" method="GET" action="/lab-api/' + esc(challenge.slug) + '"><div class="fields">' + fieldHtml + '</div><div class="submit-row"><button class="btn btn-primary" type="submit">Kirim payload <span>↗</span></button><small>GET API · respons JSON di Proxy → HTTP history.</small></div></form>' +
-    resultHtml + '<details class="hint"><summary>Buka hint</summary><p>' + esc(challenge.hint) + '</p></details></section>' +
-    '<aside class="side-stack"><section class="side-card"><h3>Intel tantangan</h3><div class="side-row"><span>Kategori</span><b>' + esc(challenge.category) + '</b></div><div class="side-row"><span>Level</span><b>' + challenge.level + ' / 3</b></div><div class="side-row"><span>Nilai</span><b>' + challenge.points + ' poin</b></div><div class="side-row"><span>Status</span><b id="challenge-status">Belum selesai</b></div></section>' +
-    '<section class="side-card"><h3>Aturan lab</h3><div class="side-row"><span>Scope</span><b>Simulator lokal</b></div><div class="side-row"><span>Flag</span><b>LKSJATIM{…}</b></div><div class="side-row"><span>Writeup</span><b>Catat tiap langkah</b></div></section>' +
-    '<section class="side-card"><h3>Jalur level</h3><div class="side-row"><span>Level 1</span><a href="/level-1"><b>Dasar →</b></a></div><div class="side-row"><span>Level 2</span><a href="/level-2"><b>Menengah →</b></a></div><div class="side-row"><span>Level 3</span><a href="/level-3"><b>Expert →</b></a></div></section></aside></div></main>';
-  return shell(content + labScript, challenge.title + ' — Cyber Lab');
+function targetUrl(challenge) {
+  return '/' + challenge.slug + '?' + new URLSearchParams(challenge.defaults).toString();
+}
+
+function challengePage(challenge) {
+  const difficulty = challenge.level === 1 ? 'easy' : challenge.level === 2 ? 'medium' : 'hard';
+  const access = targetUrl(challenge);
+  const detailScript = '<script>(function(){var access=document.getElementById("access-url");if(access)access.textContent=window.location.origin+access.dataset.path;var form=document.getElementById("flag-form");var input=form.elements.flag;var status=document.getElementById("submit-status");var button=form.querySelector("button[type=submit]");form.addEventListener("submit",async function(event){event.preventDefault();button.disabled=true;status.className="submit-status";status.textContent="Memeriksa flag…";try{var response=await fetch(form.action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({flag:input.value})});var data=await response.json();status.className="submit-status "+(data.accepted?"ok":"bad");status.textContent=data.message;if(data.accepted){var id=' + JSON.stringify(challenge.slug) + ';var done=JSON.parse(localStorage.getItem("lks-web-solved")||"[]");if(done.indexOf(id)===-1)done.push(id);localStorage.setItem("lks-web-solved",JSON.stringify(done));input.value="";}}catch(error){status.className="submit-status bad";status.textContent="Submit gagal. Coba lagi.";}finally{button.disabled=false;}});})();</script>';
+  const content = '<main class="ctf-detail"><a class="target-back" href="/">← Kembali ke Challenges</a>' +
+    '<section class="detail-head"><div class="detail-category">web</div><h1>' + esc(challenge.title) + '</h1><div class="detail-meta"><span class="difficulty ' + difficulty + '">' + difficulty + '</span><span>' + challenge.points + ' points</span><span>level ' + challenge.level + ' / 3</span><span>by Cyber Lab</span></div></section>' +
+    '<section class="detail-section"><h2>Description</h2><p class="detail-description">' + esc(challenge.description) + '</p></section>' +
+    '<section class="detail-section"><h2>🌐 Access Challenge</h2><a class="access-link" href="' + esc(access) + '" target="_blank" rel="noopener"><span>🔗　<span id="access-url" data-path="' + esc(access) + '">' + esc(access) + '</span></span><span>↗</span></a><p class="access-instructions">Buka target di browser yang terhubung ke Burp Suite. Periksa request dan respons di Proxy → HTTP history, lalu kirim request target ke Repeater.</p></section>' +
+    '<section class="detail-section"><h2>Submit Flag</h2><form id="flag-form" class="submit-flag" action="/lab-submit/' + esc(challenge.slug) + '" method="post"><input type="text" name="flag" placeholder="LKSJATIM{...}" autocomplete="off" spellcheck="false" required aria-label="Flag"><button class="btn" type="submit">Submit</button></form><p id="submit-status" class="submit-status" aria-live="polite"></p></section>' +
+    '<details class="hint optional-hint"><summary>Hint (opsional)</summary><p>' + esc(challenge.hint) + '</p></details></main>';
+  return shell(content + detailScript, challenge.title + ' — Challenge');
+}
+
+function targetPage(challenge, params, output) {
+  const isIdor = challenge.category === 'IDOR';
+  const isSql = challenge.category === 'SQL Injection';
+  const isCmd = challenge.category === 'Command Injection';
+  const fieldHtml = challenge.fields.map(item => field(item.name, item.label, item.placeholder, params.get(item.name) ?? challenge.defaults[item.name])).join('');
+  const responseTitle = isSql ? 'Hasil pencarian database' : isCmd ? 'Output pemeriksaan host' : isIdor ? 'HTTP response · application/json' : 'Isi file yang diminta';
+  let responseHtml;
+  if (isIdor) {
+    const body = output.record ? { record: output.record } : { error: output.output, requestedId: output.requestedId };
+    responseHtml = '<pre class="target-json">' + esc(JSON.stringify(body, null, 2)) + '</pre>';
+  } else if (isSql && !output.output.startsWith('Database:')) {
+    const rows = output.output === 'Kueri berhasil dijalankan, tetapi belum ada hasil.' ? [] : output.output.split(/\r?\n/).map(row => row.split(/\s+\|\s+/));
+    responseHtml = rows.length
+      ? '<table class="target-table"><tbody>' + rows.map(row => '<tr>' + row.map(value => '<td>' + esc(value) + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
+      : '<pre>' + esc(output.output) + '</pre>';
+  } else if (output.output.startsWith('Database:')) {
+    responseHtml = '<div class="target-error">' + esc(output.output) + '</div>';
+  } else {
+    responseHtml = '<pre>' + esc(output.output) + '</pre>';
+  }
+  const typeLabel = isSql ? 'Database portal' : isCmd ? 'Network diagnostics' : isIdor ? 'School records API' : 'Document viewer';
+  const content = '<main class="target-main"><a class="target-back" href="/challenge/' + esc(challenge.slug) + '">← Kembali ke challenge</a>' +
+    '<section class="target-banner"><div class="eyebrow">' + esc(typeLabel) + '</div><h1>' + esc(challenge.title) + '</h1><p>Service response · GET /' + esc(challenge.slug) + '</p></section>' +
+    '<section class="target-panel"><h2>' + (isSql ? 'Cari data' : isCmd ? 'Periksa host' : isIdor ? 'Buka record' : 'Buka dokumen') + '</h2><form class="target-form" method="get" action="/' + esc(challenge.slug) + '">' + fieldHtml + '<button class="btn btn-primary" type="submit">' + (isSql ? 'Cari' : isCmd ? 'Jalankan pemeriksaan' : isIdor ? 'Tampilkan record' : 'Buka file') + '</button></form></section>' +
+    '<section class="target-panel"><h2>' + esc(responseTitle) + '</h2><div class="target-response"><div class="target-response-head">HTTP ' + (output.output.startsWith('Database:') ? '500 Internal Server Error' : '200 OK') + ' · ' + (isIdor ? 'application/json' : 'text/html') + '</div>' + responseHtml + '</div></section></main>';
+  const responseType = isIdor ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8';
+  return { html: shell(content, challenge.title + ' — Target'), responseType };
+}
+
+async function submitFlag(req, res, challenge) {
+  if (req.method !== 'POST') {
+    res.statusCode = 405;
+    res.setHeader('allow', 'POST');
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    return res.end(JSON.stringify({ accepted: false, message: 'Gunakan method POST.' }));
+  }
+  try {
+    let body = req.body;
+    const contentType = String(req.headers['content-type'] || '');
+    if (Buffer.isBuffer(body)) body = body.toString('utf8');
+    if (typeof body === 'string') body = contentType.includes('application/json') ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(body));
+    if (!body || typeof body !== 'object') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const raw = Buffer.concat(chunks).toString('utf8');
+      body = contentType.includes('application/json') ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
+    }
+    const submitted = String(body.flag || '').trim();
+    const accepted = submitted !== '' && submitted === F(challenge.env);
+    res.statusCode = 200;
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    return res.end(JSON.stringify({ accepted, message: accepted ? 'Correct flag. Challenge solved.' : 'Flag salah. Coba periksa lagi hasil analisismu.' }));
+  } catch (error) {
+    console.error('[lab-submit]', challenge.slug, error.key ? 'missing env: ' + error.key : error.message);
+    res.statusCode = 503;
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    return res.end(JSON.stringify({ accepted: false, message: 'Submit belum siap. Hubungi panitia.' }));
+  }
 }
 
 function levelPage(level) {
@@ -358,7 +485,7 @@ function statusPage(req, res, url) {
   ));
 }
 
-function route(req, res) {
+async function route(req, res) {
   const url = new URL(req.url, 'http://localhost');
   let page = (url.searchParams.get('p') ?? url.pathname.slice(1)).replace(/\/$/, '');
   res.setHeader('x-content-type-options', 'nosniff');
@@ -371,41 +498,43 @@ function route(req, res) {
   }
   const apiMatch = page.match(/^lab-api\/([a-z0-9-]+)$/i);
   if (apiMatch) {
-    const challenge = challenges.find(item => item.slug === apiMatch[1].toLowerCase());
-    res.setHeader('content-type', 'application/json; charset=utf-8');
-    res.setHeader('cache-control', 'no-store');
-    if (req.method !== 'GET') {
-      res.statusCode = 405;
-      return res.end(JSON.stringify({ error: 'Gunakan method GET.' }));
-    }
-    if (!challenge) {
-      res.statusCode = 404;
-      return res.end(JSON.stringify({ error: 'Challenge tidak ditemukan.' }));
-    }
-    if (!challenge.fields.every(item => url.searchParams.has(item.name))) {
-      res.statusCode = 400;
-      return res.end(JSON.stringify({ error: 'Parameter wajib belum lengkap.', required: challenge.fields.map(item => item.name) }));
-    }
-    try {
-      const output = challenge.run(url.searchParams);
-      return res.end(JSON.stringify({ challenge: challenge.slug, category: challenge.category, level: challenge.level, ...output }));
-    } catch (error) {
-      // The reason (missing env var, sqlite unavailable, etc.) is logged for
-      // the organizer in Vercel's function logs, never in the public response.
-      console.error('[lab-api]', challenge.slug, error.key ? 'missing env: ' + error.key : error.message);
-      res.statusCode = 503;
-      return res.end(JSON.stringify({ error: 'Soal ini belum siap di server. Coba lagi nanti atau hubungi panitia.' }));
-    }
+    res.statusCode = 404;
+    res.setHeader('content-type', 'text/plain; charset=utf-8');
+    return res.end('Not Found');
   }
   if (page.toLowerCase() === '_status') return statusPage(req, res, url);
   page = aliases[page] || page;
+  const submitMatch = page.match(/^lab-submit\/([a-z0-9-]+)$/i);
+  if (submitMatch) {
+    const challenge = challenges.find(item => item.slug === submitMatch[1].toLowerCase());
+    if (!challenge) {
+      res.statusCode = 404;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      return res.end(JSON.stringify({ accepted: false, message: 'Challenge tidak ditemukan.' }));
+    }
+    return submitFlag(req, res, challenge);
+  }
   res.setHeader('content-type', 'text/html; charset=utf-8');
   if (page === '' || page === 'index') return res.end(home());
   const levelMatch = page.match(/^level-([123])$/);
   if (levelMatch) return res.end(levelPage(Number(levelMatch[1])));
+  const detailMatch = page.match(/^challenge\/([a-z0-9-]+)$/i);
+  if (detailMatch) {
+    const challenge = challenges.find(item => item.slug === detailMatch[1].toLowerCase());
+    if (!challenge) {
+      res.statusCode = 404;
+      return res.end(notFound());
+    }
+    return res.end(challengePage(challenge));
+  }
   const challenge = challenges.find(item => item.slug === page);
   if (!challenge) {
     res.statusCode = 404;
+    return res.end(notFound());
+  }
+  if (req.method !== 'GET') {
+    res.statusCode = 405;
+    res.setHeader('allow', 'GET');
     return res.end(notFound());
   }
   if (!challenge.fields.every(item => url.searchParams.has(item.name))) {
@@ -415,12 +544,27 @@ function route(req, res) {
     res.setHeader('location', '/' + challenge.slug + '?' + query.toString());
     return res.end();
   }
-  return res.end(challengePage(challenge, url.searchParams));
+  try {
+    const output = challenge.run(url.searchParams);
+    const target = targetPage(challenge, url.searchParams, output);
+    if (output.output.startsWith('Database:')) res.statusCode = 500;
+    res.setHeader('content-type', target.responseType);
+    res.setHeader('cache-control', 'no-store');
+    if (challenge.category === 'IDOR') res.setHeader('x-content-type-options', 'nosniff');
+    return res.end(challenge.category === 'IDOR'
+      ? JSON.stringify(output.record ? { record: output.record } : { error: output.output, requestedId: output.requestedId })
+      : target.html);
+  } catch (error) {
+    console.error('[target]', challenge.slug, error.key ? 'missing env: ' + error.key : error.message);
+    res.statusCode = 503;
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    return res.end(shell('<main><section class="target-panel"><h1>Service unavailable</h1><p>Target belum siap. Hubungi panitia.</p></section></main>', 'Target unavailable'));
+  }
 }
 
-module.exports = (req, res) => {
+module.exports = async (req, res) => {
   try {
-    return route(req, res);
+    return await route(req, res);
   } catch (error) {
     // Last-resort net: an unexpected bug here should never show Vercel's raw
     // platform crash screen. Full detail goes to the function logs only.
