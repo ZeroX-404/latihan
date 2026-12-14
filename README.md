@@ -11,6 +11,10 @@ Arena latihan web exploitation dengan **12 soal**: empat kategori, masing-masing
 
 Setiap soal memiliki flag berbeda. Empat nama lama tetap dipakai untuk Level 1; Level 2 dan 3 memakai akhiran `_L2` dan `_L3`.
 
+## Alur latihan dengan Burp Suite
+
+Setiap kartu membuka URL dengan parameter contoh, misalnya `/idor-1?id=1` atau `/lfi-1?file=jadwal.txt`. Buka soal melalui browser yang memakai Burp Proxy, lalu pilih request di **Proxy → HTTP history → Send to Repeater**. Ubah nilai query seperti `id` atau `file`, kirim, dan bandingkan responsnya. Form di halaman juga memakai method GET agar request peserta tetap terlihat di URL.
+
 ## Environment variables
 
 Isi setiap variabel dengan flag unik di Vercel. Jangan masukkan nilai flag ke GitHub.
