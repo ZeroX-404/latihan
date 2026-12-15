@@ -15,7 +15,7 @@ REQUEST_PRESETS = {
         {"label": "Minta reset student", "method": "POST", "path": "/target/ato/request-reset", "content_type": "application/json", "body": '{\n  "username": "student"\n}'},
         {"label": "Mailbox student", "method": "GET", "path": "/target/ato/mailbox?username=student", "content_type": "application/json", "body": ""},
         {"label": "Minta reset principal", "method": "POST", "path": "/target/ato/request-reset", "content_type": "application/json", "body": '{\n  "username": "principal"\n}'},
-        {"label": "Ganti password principal", "method": "POST", "path": "/target/ato/reset", "content_type": "application/json", "body": '{\n  "username": "principal",\n  "token": "1204",\n  "password": "TrainingPass!23"\n}'},
+        {"label": "Ganti password principal", "method": "POST", "path": "/target/ato/reset", "content_type": "application/json", "body": '{\n  "username": "principal",\n  "token": "",\n  "password": ""\n}'},
         {"label": "Login principal", "method": "POST", "path": "/target/ato/login", "content_type": "application/json", "body": '{\n  "username": "principal",\n  "password": "TrainingPass!23"\n}'},
     ],
     "business-logic": [
@@ -73,3 +73,4 @@ ROUTE_RULES = {
         "/php/type-juggling/": {"POST": set()},
     },
 }
+
