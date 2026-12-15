@@ -70,6 +70,7 @@ def create_app(test_config=None):
             db.session.execute(text("SELECT 1"))
             return jsonify(status="ok", database="ok")
         except Exception:
+            app.logger.exception("Health check database query failed")
             db.session.rollback()
             return jsonify(status="degraded", database="unavailable"), 503
 
