@@ -1,8 +1,12 @@
 import hashlib
 import hmac
 import json
+import os
+import re
 import secrets
-from urllib.parse import quote
+import urllib.error
+import urllib.request
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 import jwt
 from flask import Blueprint, current_app, g, jsonify, redirect, render_template, request, make_response, abort, url_for
@@ -12,6 +16,7 @@ from ..extensions import db
 from ..models import ChallengeInstance, ChallengeProgress, HintUnlock, Submission
 from ..security import consume_limit, login_required, token_hash
 from ..challenges.catalog import BY_SLUG, CHALLENGES
+from ..challenges.sandbox import REQUEST_PRESETS, ROUTE_RULES
 from ..challenges.state import ensure_instance, flag_for, issue_access_token, mark_solved, reset_instance, save_state, state_of, progress_for
 
 bp = Blueprint("challenges", __name__)
@@ -39,8 +44,11 @@ def challenge(slug):
         abort(404)
     inst = _instance(slug)
     unlocked = {row.level for row in HintUnlock.query.filter_by(user_id=g.current_user.id, slug=slug).all()}
+    sandbox = REQUEST_PRESETS.get(slug, [])
+    target_url = next((preset["path"] for preset in sandbox if preset["method"] == "GET"), None)
     response = make_response(render_template("challenge.html", challenge=BY_SLUG[slug], instance=inst,
-                                             unlocked=unlocked, solved=progress_for(g.current_user.id).get(slug)))
+                                             unlocked=unlocked, solved=progress_for(g.current_user.id).get(slug),
+                                             sandbox_presets=sandbox, target_url=target_url))
     if slug == "type-juggling":
         token = issue_access_token(inst)
         response.set_cookie("lab_instance", token, path="/php/", httponly=True,
@@ -61,7 +69,179 @@ def submit_flag():
     if accepted:
         mark_solved(g.current_user.id, slug)
     db.session.commit()
+    if request.accept_mimetypes.best == "application/json":
+        if accepted:
+            return jsonify(accepted=True, message="Flag benar. Progres challenge tersimpan.",
+                           points=BY_SLUG[slug]["points"])
+        return jsonify(accepted=False, message="Flag belum cocok. Periksa format dan instance challenge."), 400
     return redirect(url_for("challenges.challenge", slug=slug) + ("?result=correct" if accepted else "?result=incorrect"))
+
+
+def _sandbox_error(message, status=400):
+    return jsonify(error="invalid_request", message=message), status
+
+
+def _validate_sandbox_path(slug, method, target):
+    if not isinstance(target, str) or len(target) > 2048 or not target.startswith("/"):
+        return None
+    if target.startswith("//") or any(ord(char) < 32 or char == "\\" for char in target):
+        return None
+    parsed = urlsplit(target)
+    if parsed.scheme or parsed.netloc or parsed.fragment or not parsed.path.startswith("/"):
+        return None
+    decoded_path = unquote(parsed.path)
+    if decoded_path != parsed.path or "%" in parsed.path:
+        return None
+    methods = ROUTE_RULES.get(slug, {}).get(parsed.path)
+    if not methods or method not in methods:
+        return None
+    query_fields = parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=16)
+    allowed_query_keys = methods[method]
+    if any(key not in allowed_query_keys or len(value) > 1024 for key, value in query_fields):
+        return None
+    return parsed
+
+
+def _sandbox_headers(slug, header_rows):
+    if not isinstance(header_rows, list) or len(header_rows) > 12:
+        return None
+    headers = {}
+    blocked = {"host", "cookie", "set-cookie", "content-length", "transfer-encoding", "connection",
+               "proxy-authorization", "proxy-connection", "te", "trailer", "upgrade", "origin",
+               "referer", "x-lab-internal", "x-csrftoken", "x-csrf-token", "forwarded",
+               "x-forwarded-host", "x-forwarded-proto"}
+    for row in header_rows:
+        if not isinstance(row, dict):
+            return None
+        name = str(row.get("name", "")).strip()
+        value = str(row.get("value", ""))
+        normalized = name.casefold()
+        if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name) or normalized in blocked:
+            return None
+        if normalized == "authorization" and slug != "jwt":
+            return None
+        if not name or len(value) > 2048 or "\r" in value or "\n" in value:
+            return None
+        if normalized in headers:
+            return None
+        headers[normalized] = (name, value)
+    content_type = headers.get("content-type", ("", ""))[1].split(";", 1)[0].strip().casefold()
+    if content_type not in {"", "application/json", "application/x-www-form-urlencoded", "text/plain"}:
+        return None
+    return {name: value for name, value in headers.values()}
+
+
+def _response_headers(response_headers):
+    allowed = {"content-type", "cache-control", "content-security-policy", "x-content-type-options", "set-cookie"}
+    return [{"name": name, "value": value[:2048]}
+            for name, value in response_headers
+            if name.casefold() in allowed]
+
+
+@bp.post("/api/challenges/<slug>/request")
+@login_required
+def sandbox_request(slug):
+    if slug not in BY_SLUG or slug not in ROUTE_RULES:
+        abort(404)
+    if not consume_limit(f"sandbox:{g.current_user.id}:{slug}", 90, 60):
+        return jsonify(error="rate_limit", message="Batas request lab tercapai. Tunggu sebentar."), 429
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _sandbox_error("Request sandbox harus berupa JSON.")
+    method = str(payload.get("method", "")).upper()
+    if method not in {"GET", "POST"}:
+        return _sandbox_error("Method yang didukung lab hanya GET dan POST.")
+    parsed = _validate_sandbox_path(slug, method, payload.get("path"))
+    if not parsed:
+        return _sandbox_error("Path atau method tidak termasuk endpoint challenge ini.", 403)
+    target = parsed.path + (("?" + parsed.query) if parsed.query else "")
+    headers = _sandbox_headers(slug, payload.get("headers", []))
+    if headers is None:
+        return _sandbox_error("Header ini tidak diizinkan. Gunakan Content-Type, Accept, atau Authorization khusus JWT.")
+    body = payload.get("body", "")
+    if not isinstance(body, str) or len(body.encode("utf-8")) > 12 * 1024:
+        return _sandbox_error("Body maksimal 12 KB.", 413)
+    if method == "GET" and body.strip():
+        return _sandbox_error("Request GET tidak menerima body. Pindahkan nilai ke query string.")
+    content_type = headers.get("Content-Type", "").split(";", 1)[0].strip().casefold()
+    if content_type == "application/json" and body.strip():
+        try:
+            json.loads(body)
+        except (ValueError, TypeError):
+            return _sandbox_error("Body JSON tidak valid.")
+
+    auth_cookie = request.cookies.get(current_app.config["AUTH_COOKIE"], "")
+    cookie_parts = [f"{current_app.config['AUTH_COOKIE']}={auth_cookie}"] if auth_cookie else []
+    lab_sid = request.cookies.get("lab_sid", "")
+    if slug == "session" and lab_sid:
+        cookie_parts.append("lab_sid=" + quote(lab_sid, safe="-_.~"))
+
+    if slug == "type-juggling":
+        if not auth_cookie:
+            return jsonify(error="login_required"), 401
+        instance = _instance(slug)
+        candidate_token = request.cookies.get("lab_instance", "")
+        if (candidate_token and instance.access_token_hash
+                and hmac.compare_digest(instance.access_token_hash, token_hash(candidate_token))):
+            access_token = candidate_token
+        else:
+            access_token = issue_access_token(instance)
+        port = int(os.environ.get("PORT", "80"))
+        outbound_headers = dict(headers)
+        outbound_headers["Cookie"] = "lab_instance=" + quote(access_token, safe="-_.~")
+        outbound = urllib.request.Request(
+            f"http://127.0.0.1:{port}/php/type-juggling/",
+            data=body.encode("utf-8"), method="POST", headers=outbound_headers,
+        )
+        try:
+            with urllib.request.urlopen(outbound, timeout=5) as target_response:
+                response_body = target_response.read(64 * 1024 + 1)
+                status_code = target_response.status
+                target_headers = target_response.headers.items()
+        except urllib.error.HTTPError as exc:
+            response_body = exc.read(64 * 1024 + 1)
+            status_code = exc.code
+            target_headers = exc.headers.items()
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            current_app.logger.exception("PHP target proxy failed")
+            return jsonify(error="target_unavailable", message="Target PHP belum dapat dijangkau dari server lab."), 502
+        alias_cookie = make_response(jsonify(
+            status=status_code,
+            headers=_response_headers(target_headers),
+            body=response_body[:64 * 1024].decode("utf-8", "replace"),
+        ))
+        alias_cookie.set_cookie("lab_instance", access_token, path="/php/", httponly=True,
+                                secure=current_app.config["APP_ENV"] == "production", samesite="Strict")
+        alias_cookie.set_cookie("lab_instance", access_token,
+                                path=f"/api/challenges/{slug}/request", httponly=True,
+                                secure=current_app.config["APP_ENV"] == "production", samesite="Strict")
+        return alias_cookie
+
+    inner_headers = dict(headers)
+    if cookie_parts:
+        inner_headers["Cookie"] = "; ".join(cookie_parts)
+    try:
+        with current_app.test_client(use_cookies=False) as client:
+            target_response = client.open(target, method=method, headers=inner_headers,
+                                          data=body.encode("utf-8") if body else None)
+            response_body = target_response.get_data()
+            status_code = target_response.status_code
+            target_headers = list(target_response.headers.items())
+            target_json = target_response.get_json(silent=True)
+    except Exception:
+        current_app.logger.exception("In-process sandbox target dispatch failed")
+        return jsonify(error="target_unavailable", message="Target lab gagal memproses request."), 502
+
+    result = jsonify(status=status_code,
+                     headers=_response_headers(target_headers),
+                     body=response_body[:64 * 1024].decode("utf-8", "replace"))
+    # Keep the target's HttpOnly lab cookie scoped to the sandbox proxy as well.
+    if slug == "session" and isinstance(target_json, dict) and target_json.get("session_id"):
+        sid = str(target_json["session_id"])
+        result.set_cookie("lab_sid", sid, max_age=12 * 3600,
+                          path=f"/api/challenges/{slug}/request", httponly=True,
+                          secure=current_app.config["APP_ENV"] == "production", samesite="Lax")
+    return result
 
 
 @bp.post("/api/hints/<slug>/<int:level>")

@@ -2,40 +2,113 @@
 {% block content %}
 <a class="back-link" href="{{ url_for('challenges.dashboard') }}">← Semua misi</a>
 <section class="mission-head">
-  <div><div class="eyebrow">{{ challenge.category }} <span class="sep">/</span> SESSION 02 · LEVEL {{ loop.index if false else 1 }}</div><h1>{{ challenge.name }}</h1><p>{{ challenge.description }}</p></div>
+  <div><div class="eyebrow">{{ challenge.category }} <span class="sep">/</span> SESSION 02 · LEVEL {{ challenge.level }}</div><h1>{{ challenge.name }}</h1><p>{{ challenge.description }}</p></div>
   <div class="mission-score"><span>{{ challenge.difficulty|upper }}</span><strong>{{ challenge.points }}</strong><small>POINTS</small></div>
 </section>
 {% if request.args.get('result') == 'correct' %}<div class="notice success">Flag benar. Progres challenge tersimpan.</div>{% elif request.args.get('result') == 'incorrect' %}<div class="notice danger">Flag belum cocok. Periksa format dan instance challenge.</div>{% elif request.args.get('result') == 'reset' %}<div class="notice">Instance direset. Mulai lagi dari baseline.</div>{% endif %}
 {% if solved and solved.solved %}<div class="notice success">✓ Challenge terselesaikan · {{ solved.points }} poin</div>{% endif %}
 <section class="mission-layout">
   <div class="mission-main">
-    <article class="panel objective"><span class="eyebrow">BRIEF MISI</span><h2>Target latihan</h2><p>{{ challenge.objective }}</p><div class="target-link"><span>LAB ENDPOINT</span><a href="{{ challenge.target }}" target="_blank" rel="noopener">{{ challenge.target }} ↗</a></div></article>
-    <article class="panel"><div class="panel-heading"><div><span class="eyebrow">REQUEST TARGET</span><h2>Mulai dari request ini</h2></div><span class="method">{% if challenge.slug in ['session','jwt','account-takeover','business-logic','ssti','xss','type-juggling'] %}HTTP{% endif %}</span></div><pre class="request"><code>{{ challenge.target_request }}</code></pre><div class="instruction"><b>Alur Burp Suite</b><p>Buka endpoint lewat browser dengan proxy Burp → HTTP history → pilih request target → Send to Repeater. Ubah satu parameter/header, kirim ulang, lalu bandingkan status, header, dan body response.</p></div></article>
-    {% if challenge.slug == 'xss' %}<article class="panel"><span class="eyebrow">LOCAL XSS HARNESS</span><h2>Uji tiga konteks</h2><p>Payload berjalan di iframe sandbox. Coba buktikan eksekusi tanpa cookie, origin bersama, atau koneksi keluar.</p><label>Payload lab<input id="xss-payload" placeholder="Masukkan payload untuk konteks yang sedang diuji"></label><div class="button-row"><button class="button secondary" onclick="runReflected()">Reflected</button><button class="button secondary" onclick="runStored()">Stored</button><button class="button secondary" onclick="runDom()">DOM</button></div><iframe id="xss-frame" class="xss-frame" sandbox="allow-scripts" title="XSS isolated sandbox"></iframe><p id="xss-status" class="muted small">Pilih varian untuk membuka target di frame.</p><input type="hidden" id="xss-csrf" value="{{ csrf_token() }}"></article>{% endif %}
-    {% if challenge.slug == 'type-juggling' %}<article class="panel"><span class="eyebrow">PHP 8.3 TARGET</span><h2>Request lewat Nginx → PHP-FPM</h2><p>Gunakan Repeater untuk mengirim request form. Endpoint ini dijalankan oleh PHP asli dalam container.</p><pre class="request"><code>POST /php/type-juggling/ HTTP/1.1
-Content-Type: application/x-www-form-urlencoded
+    <article class="panel objective">
+      <div class="panel-title"><span class="panel-icon" aria-hidden="true">◎</span><div><span class="eyebrow">BRIEF MISI</span><h2>Target latihan</h2></div></div>
+      <p>{{ challenge.objective }}</p>
+      <div class="target-link"><span>LAB ENDPOINT</span>{% if target_url %}<a href="{{ target_url }}" target="_blank" rel="noopener"><code>{{ target_url }}</code> ↗</a>{% else %}<code>POST {{ challenge.target }}</code>{% endif %}</div>
+    </article>
 
-password=QNKCDZO</code></pre><p class="muted small">Coba juga submit string dengan tipe berbeda. Catat hash dan hasil operator loose vs strict.</p></article>{% endif %}
-    {% if challenge.slug == 'account-takeover' %}<article class="panel"><span class="eyebrow">MAILBOX SIMULASI</span><h2>Endpoint akun lab</h2><pre class="request"><code>GET /target/ato/directory
-POST /target/ato/request-reset
-GET /target/ato/mailbox?username=student
-POST /target/ato/reset
-POST /target/ato/login</code></pre><p class="muted small">Gunakan JSON untuk request POST. Seluruh akun dan mailbox hanya ada di instance kamu.</p></article>{% endif %}
-    {% if challenge.slug == 'business-logic' %}<article class="panel"><span class="eyebrow">SALDO SIMULASI</span><h2>Checkout virtual</h2><p>Mulai dari katalog dan saldo awal 250 kredit. Target item katalog berharga 5000 kredit.</p><pre class="request"><code>POST /target/business/checkout
-Content-Type: application/json
+    <article class="panel sandbox-panel" id="request-sandbox" data-slug="{{ challenge.slug }}" data-request-url="{{ url_for('challenges.sandbox_request', slug=challenge.slug) }}" data-username="{{ g.current_user.username }}">
+      <script type="application/json" id="sandbox-presets">{{ sandbox_presets|tojson }}</script>
+      <input type="hidden" id="sandbox-csrf" value="{{ csrf_token() }}">
+      <div class="sandbox-heading">
+        <div class="panel-title"><span class="panel-icon" aria-hidden="true">⇄</span><div><span class="eyebrow">REQUEST TARGET</span><h2>Request sandbox</h2></div></div>
+        <span class="sandbox-live"><i></i> INSTANCE AKTIF</span>
+      </div>
+      <p class="sandbox-intro">Eksplorasi request di sini dulu. Server meneruskannya ke endpoint challenge dan instance milikmu.</p>
 
-{"items":[{"sku":"FLAG_ITEM","unit_price":5000,"quantity":1}]}</code></pre></article>{% endif %}
-    {% if challenge.slug == 'ssti' %}<article class="panel"><span class="eyebrow">TEMPLATE RENDERER</span><h2>Form input template</h2><p>Endpoint menerima field template dengan content type application/x-www-form-urlencoded. Buktikan dulu evaluasi ekspresi.</p></article>{% endif %}
-    <article class="panel hints" id="hints"><span class="eyebrow">HINTS · BUKA BERTAHAP</span><h2>Petunjuk bertingkat</h2>{% for hint in challenge.hints %}<div class="hint-row">{% if loop.index in unlocked %}<p><b>0{{ loop.index }}</b>{{ hint }}</p>{% else %}<form method="post" action="{{ url_for('challenges.unlock_hint', slug=challenge.slug, level=loop.index) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="hint-button">Buka hint 0{{ loop.index }} ↗</button></form>{% endif %}</div>{% endfor %}</article>
+      <div class="sandbox-grid">
+        <section class="request-pane" aria-label="Request editor">
+          <div class="pane-label"><span>REQUEST</span><label class="preset-picker">Template
+            <select id="sandbox-preset" aria-label="Pilih template request"></select>
+          </label></div>
+          <div class="request-line">
+            <label>Method<select id="sandbox-method" aria-label="HTTP method"><option>GET</option><option>POST</option></select></label>
+            <label class="path-field">Path<input id="sandbox-path" list="sandbox-path-options" autocomplete="off" spellcheck="false" aria-label="Request path"></label>
+            <datalist id="sandbox-path-options"></datalist>
+          </div>
+          <div class="subsection-label">HEADERS <button type="button" id="sandbox-add-header" class="text-button">+ tambah</button></div>
+          <div id="sandbox-headers" class="header-editor" aria-label="Request headers"></div>
+          <div class="subsection-label body-label">BODY <span id="body-mode-label">JSON</span></div>
+          <div id="sandbox-body-editor" class="cm-editor request-body" aria-label="Request body editor"></div>
+          <div id="sandbox-json-error" class="editor-error" aria-live="polite"></div>
+          <div class="request-actions"><span id="sandbox-send-state" class="muted small">Request hanya menuju endpoint yang diizinkan untuk misi ini.</span><button type="button" id="sandbox-send" class="button primary">Kirim request <b>→</b></button></div>
+        </section>
+
+        <section class="response-pane" aria-label="Response viewer">
+          <div class="pane-label"><span>RESPONSE</span><span id="response-status" class="response-code is-empty">Belum ada response</span></div>
+          <div class="response-meta"><span>HEADERS</span><div id="response-headers" class="response-headers"><span class="muted small">Kirim request untuk melihat header.</span></div></div>
+          <div class="subsection-label response-body-label">BODY <button type="button" id="sandbox-use-flag" class="button secondary use-flag" hidden>Pakai flag ini</button></div>
+          <div id="sandbox-response-editor" class="cm-editor response-body" aria-label="Response body viewer"></div>
+          <div id="sandbox-state" class="live-state" aria-live="polite" hidden></div>
+        </section>
+      </div>
+
+      <div class="history-block">
+        <div class="subsection-label">REQUEST HISTORY <span>tersimpan di browser ini</span></div>
+        <div id="sandbox-history" class="history-list"><span class="muted small">Percobaan terakhir akan muncul di sini.</span></div>
+      </div>
+    </article>
+
+    <details class="panel advanced-panel">
+      <summary><span class="panel-icon" aria-hidden="true">⌘</span><span><span class="eyebrow">ADVANCED</span><strong>Burp Suite / Repeater</strong><small>Latihan dengan tool lomba yang sebenarnya</small></span><b class="details-chevron">⌄</b></summary>
+      <div class="advanced-content">
+        <p>Buka endpoint target melalui browser yang memakai proxy Burp → <b>Proxy &gt; HTTP history</b> → pilih request → <b>Send to Repeater</b>. Ubah satu parameter atau header, kirim ulang, lalu bandingkan status, header, dan body response.</p>
+        <pre class="request"><code>{{ challenge.target_request }}</code></pre>
+        <p class="muted small">Request sandbox membantu eksplorasi awal. Repeater tetap dipakai untuk belajar melihat dan mengubah request HTTP mentah.</p>
+      </div>
+    </details>
+
+    {% if challenge.slug == 'xss' %}
+    <article class="panel">
+      <div class="panel-title"><span class="panel-icon" aria-hidden="true">⌁</span><div><span class="eyebrow">LOCAL XSS HARNESS</span><h2>Uji tiga konteks</h2></div></div>
+      <p>Payload berjalan di iframe sandbox. Coba buktikan eksekusi tanpa cookie, origin bersama, atau koneksi keluar.</p>
+      <label>Payload lab<input id="xss-payload" placeholder="Masukkan payload untuk konteks yang sedang diuji"></label>
+      <div class="button-row"><button class="button secondary" onclick="runReflected()">Reflected</button><button class="button secondary" onclick="runStored()">Stored</button><button class="button secondary" onclick="runDom()">DOM</button></div>
+      <iframe id="xss-frame" class="xss-frame" sandbox="allow-scripts" title="XSS isolated sandbox"></iframe>
+      <p id="xss-status" class="muted small">Pilih varian untuk membuka target di frame.</p><input type="hidden" id="xss-csrf" value="{{ csrf_token() }}">
+    </article>
+    {% endif %}
+
+    <article class="panel hints" id="hints">
+      <div class="panel-title"><span class="panel-icon" aria-hidden="true">⌕</span><div><span class="eyebrow">HINTS · BUKA BERTAHAP</span><h2>Petunjuk bertingkat</h2></div></div>
+      {% for hint in challenge.hints %}<div class="hint-row">{% if loop.index in unlocked %}<p><b>0{{ loop.index }}</b>{{ hint }}</p>{% else %}<form method="post" action="{{ url_for('challenges.unlock_hint', slug=challenge.slug, level=loop.index) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="hint-button">Buka hint 0{{ loop.index }} ↗</button></form>{% endif %}</div>{% endfor %}
+    </article>
   </div>
+
   <aside class="mission-side">
-    <article class="panel side-card"><span class="eyebrow">SUBMIT FLAG</span><h2>Sudah dapat?</h2><p>Salin flag dari hasil endpoint target lalu submit di sini.</p><form method="post" action="{{ url_for('challenges.submit_flag') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="slug" value="{{ challenge.slug }}"><input name="flag" placeholder="SESSION2{...}" required autocomplete="off"><button class="button primary full">Submit flag <b>→</b></button></form></article>
-    <article class="panel side-card"><span class="eyebrow">INSTANCE</span><h2>Isolated lab</h2><p>State dan flag unik per peserta untuk challenge ini.</p><form method="post" action="{{ url_for('challenges.reset', slug=challenge.slug) }}" onsubmit="return confirm('Reset state challenge ini?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button secondary full">Reset instance</button></form></article>
-    <article class="panel side-card"><span class="eyebrow">WRITEUP NOTES</span><h2>Catat 4 hal</h2><ol class="note-list"><li>Baseline request</li><li>Perubahan yang diuji</li><li>Bukti response</li><li>Akar masalah dan perbaikan</li></ol></article>
+    <article class="panel side-card flag-card">
+      <div class="panel-title"><span class="panel-icon" aria-hidden="true">⚑</span><div><span class="eyebrow">SUBMIT FLAG</span><h2>Sudah dapat?</h2></div></div>
+      <p>Flag dari response bisa dipakai otomatis, atau masukkan sendiri di sini.</p>
+      <form id="flag-form" method="post" action="{{ url_for('challenges.submit_flag') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="slug" value="{{ challenge.slug }}">
+        <input id="flag-input" name="flag" placeholder="SESSION2{...}" required autocomplete="off" spellcheck="false">
+        <button class="button primary full">Submit flag <b>→</b></button>
+      </form>
+      <div id="flag-toast" class="flag-toast" role="status" aria-live="polite" hidden></div>
+    </article>
+    <article class="panel side-card">
+      <div class="panel-title"><span class="panel-icon" aria-hidden="true">◉</span><div><span class="eyebrow">INSTANCE</span><h2>Isolated lab</h2></div></div>
+      <p>State dan flag unik per peserta untuk challenge ini.</p>
+      <form method="post" action="{{ url_for('challenges.reset', slug=challenge.slug) }}" onsubmit="return confirm('Reset state challenge ini?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button secondary full">Reset instance</button></form>
+    </article>
+    <article class="panel side-card">
+      <div class="panel-title"><span class="panel-icon" aria-hidden="true">≡</span><div><span class="eyebrow">WRITEUP NOTES</span><h2>Catat 4 hal</h2></div></div>
+      <ol class="note-list"><li>Baseline request</li><li>Perubahan yang diuji</li><li>Bukti response</li><li>Akar masalah dan perbaikan</li></ol>
+    </article>
   </aside>
 </section>
+<div id="confetti-layer" class="confetti-layer" aria-hidden="true"></div>
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='request-sandbox.js') }}" defer></script>
 {% if challenge.slug == 'xss' %}<script>
 const frame = document.getElementById('xss-frame');
 const payload = () => document.getElementById('xss-payload').value;

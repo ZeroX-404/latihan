@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 .venv/
+node_modules/
 instance/
 __pycache__/
 *.py[cod]
