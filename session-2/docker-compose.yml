@@ -1,0 +1,32 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8080:80"
+    environment:
+      APP_ENV: development
+      PORT: 80
+      DATABASE_URL: postgresql+psycopg://lab:lab@db:5432/lab
+      SECRET_KEY: local-compose-secret-change-this
+      FLAG_MASTER_KEY: local-compose-flag-key-change-this
+      LAB_INVITE_CODE: LOCAL-LKS-2026
+      INSTRUCTOR_PASSWORD_HASH: ${INSTRUCTOR_PASSWORD_HASH:?generate hash and set in .env}
+      PHP_INTERNAL_SECRET: local-compose-php-bridge-secret
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lab
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab -d lab"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+volumes:
+  postgres_data:

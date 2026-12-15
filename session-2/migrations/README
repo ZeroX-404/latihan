@@ -1,0 +1,2 @@
+Database migrations are managed with Flask-Migrate / Alembic.
+The first migration creates the application schema from SQLAlchemy metadata.

@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block title %}{{ code }}{% endblock %}{% block content %}<section class="panel error-panel"><span class="eyebrow">REQUEST FAILED</span><h1>{{ code }}</h1><p>{{ message }}</p><a class="button secondary" href="{{ url_for('home') }}">Kembali</a></section>{% endblock %}

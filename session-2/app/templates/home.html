@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Beranda{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="eyebrow"><span class="pulse"></span> PRAKTIK WEB · SESSION 02</div>
+  <h1>Belajar membaca<br><span>perilaku aplikasi.</span></h1>
+  <p>Lab web exploitation untuk latihan LKS. Amati request, ubah satu asumsi, buktikan dampaknya, lalu tulis langkah yang bisa diulang.</p>
+  <div class="hero-actions"><a class="button primary" href="{{ url_for('auth.login') }}">Masuk ke lab <b>↗</b></a><a class="button secondary" href="{{ url_for('auth.register') }}">Buat akun peserta</a></div>
+  <div class="hero-meta"><span>07 challenge</span><i></i><span>Burp Suite friendly</span><i></i><span>Setiap akun terisolasi</span></div>
+</section>
+<section class="feature-strip">
+  <article><b>01 / OBSERVE</b><h3>Ambil request</h3><p>Gunakan browser melalui proxy Burp dan lihat request target yang sesungguhnya.</p></article>
+  <article><b>02 / TEST</b><h3>Ubah satu nilai</h3><p>Kirim ke Repeater. Uji hipotesis kecil dan bandingkan respons server.</p></article>
+  <article><b>03 / DOCUMENT</b><h3>Simpan bukti</h3><p>Tulis request, respons, dampak, dan perbaikan dengan bahasa sendiri.</p></article>
+</section>
+<section class="callout"><div><span class="eyebrow">CATATAN LAB</span><h2>Semua target adalah simulasi lokal.</h2><p>Tidak ada akun sekolah asli, pembayaran, atau layanan pihak ketiga yang disentuh.</p></div><span class="shield">◎</span></section>
+{% endblock %}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Ruang Latihan Web{% endblock %} · LKS Session 2</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+<header class="topbar">
+  <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark">S2</span><span>RUANG LATIHAN<small>WEB EXPLOITATION · LKS</small></span></a>
+  <nav>
+  {% if g.current_user %}
+    <a href="{{ url_for('challenges.dashboard') }}">Lab</a><span class="nav-user">{{ g.current_user.username }}</span>
+    <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="nav-button">Keluar</button></form>
+  {% elif g.instructor %}
+    <a href="{{ url_for('instructor.index') }}">Instruktur</a>
+    <form method="post" action="{{ url_for('auth.instructor_logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="nav-button">Keluar</button></form>
+  {% else %}
+    <a href="{{ url_for('auth.login') }}">Masuk</a><a class="nav-cta" href="{{ url_for('auth.register') }}">Daftar</a>
+  {% endif %}
+  </nav>
+</header>
+<main class="page">
+  {% with messages = get_flashed_messages() %}{% if messages %}<div class="flash">{% for message in messages %}<p>{{ message }}</p>{% endfor %}</div>{% endif %}{% endwith %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="footer"><span>Local-first training lab</span><span>Gunakan hanya untuk latihan resmi</span></footer>
+{% block scripts %}{% endblock %}
+</body></html>

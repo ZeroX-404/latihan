@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Dashboard peserta{% endblock %}
+{% block content %}
+<section class="page-head"><div><span class="eyebrow">TRACK / WEB EXPLOITATION</span><h1>Ruang latihan.</h1><p>Pilih satu skenario. Catat baseline sebelum memodifikasi request.</p></div><div class="score-card"><span>SKOR LATIHAN</span><strong>{{ points }}</strong><small>poin terkumpul</small></div></section>
+<div class="section-label"><span>CHALLENGE TRACK</span><span>07 MISSIONS</span></div>
+<section class="challenge-grid">
+{% for item in challenges %}
+  {% set row = progress.get(item.slug) %}
+  <a class="challenge-card" href="{{ url_for('challenges.challenge', slug=item.slug) }}">
+    <div class="card-top"><span class="category">LEVEL {{ item.level }} · {{ item.category }}</span><span class="status {% if row and row.solved %}done{% endif %}">{% if row and row.solved %}SOLVED{% else %}OPEN{% endif %}</span></div>
+    <h2>{{ item.name }}</h2><p>{{ item.description }}</p>
+    <div class="card-bottom"><span>{{ item.difficulty }} <i>·</i> {{ item.points }} pts</span><b>↗</b></div>
+  </a>
+{% endfor %}
+</section>
+<section class="callout compact"><div><span class="eyebrow">WORKFLOW</span><h2>Browser proxy → HTTP history → Repeater</h2><p>Target request tersedia di halaman misi. Respons asli dari endpoint lab membantu kamu menentukan langkah berikutnya.</p></div><span class="shield">⌁</span></section>
+{% endblock %}
